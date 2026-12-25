@@ -1,674 +1,572 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>LLMGate — Routing &amp; Cache Control Plane</title>
+<title>LLMGate — Cost-Aware Semantic LLM Router</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #09090b;
-    --sidebar: #0e0e11;
-    --surface: #121215;
-    --surface-hover: #18181c;
-    --surface-active: #1f1f25;
-    --ink: #fafafa;
-    --ink-2: #d4d4d8;
-    --muted: #71717a;
-    --border: rgba(255, 255, 255, 0.08);
-    --border-strong: rgba(255, 255, 255, 0.14);
-    --green: #10b981;
-    --green-bg: rgba(16, 185, 129, 0.12);
-    --red: #f43f5e;
-    --red-bg: rgba(244, 63, 94, 0.12);
-    --amber: #f59e0b;
-    --amber-bg: rgba(245, 158, 11, 0.12);
-    --blue: #3b82f6;
-    --blue-bg: rgba(59, 130, 246, 0.12);
-    --ring: #fafafa;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  }
-  html[data-theme="light"] {
-    --bg: #fafafa;
-    --sidebar: #f4f4f5;
+    --canvas: #faf8f4;
+    --stone: #f1ede4;
     --surface: #ffffff;
-    --surface-hover: #f4f4f5;
-    --surface-active: #e4e4e7;
-    --ink: #09090b;
-    --ink-2: #27272a;
-    --muted: #71717a;
-    --border: rgba(9, 9, 11, 0.09);
-    --border-strong: rgba(9, 9, 11, 0.16);
-    --green: #059669;
-    --green-bg: rgba(5, 150, 105, 0.10);
-    --red: #e11d48;
-    --red-bg: rgba(225, 29, 72, 0.10);
-    --amber: #d97706;
-    --amber-bg: rgba(217, 119, 6, 0.10);
-    --blue: #2563eb;
-    --blue-bg: rgba(37, 99, 235, 0.10);
-    --ring: #09090b;
-    --shadow: 0 1px 2px rgba(9, 9, 11, 0.05);
+    --ink: #161614;
+    --ink-2: #3d3c37;
+    --muted: #6f6d65;
+    --border: rgba(22, 22, 20, 0.10);
+    --border-strong: rgba(22, 22, 20, 0.18);
+    --clay: #c86442;
+    --clay-soft: rgba(200, 100, 66, 0.11);
+    --forest: #1b6b4f;
+    --forest-soft: rgba(27, 107, 79, 0.10);
+    --slate: #2b4c7e;
+    --slate-soft: rgba(43, 76, 126, 0.10);
+    --crimson: #b42318;
+    --crimson-soft: rgba(180, 35, 24, 0.10);
+    --radius: 16px;
   }
 
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
+  html, body { margin: 0; padding: 0; }
   body {
-    background: var(--bg);
+    background: var(--canvas);
     color: var(--ink);
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-    font-size: 13.5px;
-    line-height: 1.5;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 15px;
+    line-height: 1.6;
     -webkit-font-smoothing: antialiased;
   }
-  code, pre, .mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-    font-variant-numeric: tabular-nums;
-  }
-  button, input, textarea, select { font: inherit; color: inherit; }
-  button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible {
-    outline: 2px solid var(--ring);
+  .serif { font-family: "Instrument Serif", Georgia, serif; font-weight: 400; }
+  code, pre, .mono { font-family: "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button:focus-visible, a:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--ink);
     outline-offset: 2px;
   }
 
-  /* App Shell */
-  .shell {
-    display: grid;
-    grid-template-columns: 232px 1fr;
-    min-height: 100vh;
-  }
-  .sidebar {
-    background: var(--sidebar);
-    border-right: 1px solid var(--border);
-    padding: 16px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
+  /* Top Editorial Nav */
+  .nav-wrap {
     position: sticky;
     top: 0;
-    height: 100vh;
+    z-index: 20;
+    background: rgba(250, 248, 244, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 0 28px;
+    height: 68px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 4px 8px;
+    gap: 10px;
+    font-weight: 600;
+    font-size: 16px;
+    letter-spacing: -0.02em;
   }
-  .brand-mark {
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    background: var(--ink);
-    color: var(--bg);
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--clay);
   }
-  .brand-name { font-weight: 600; font-size: 14px; letter-spacing: -0.02em; }
-  .brand-ver {
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--muted);
-    padding: 1px 6px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-  }
-
-  .nav { display: flex; flex-direction: column; gap: 2px; }
-  .nav-item {
+  .nav-tabs {
     display: flex;
     align-items: center;
-    gap: 9px;
-    width: 100%;
-    padding: 8px 10px;
-    border-radius: 6px;
+    gap: 4px;
+    background: var(--stone);
+    padding: 4px;
+    border-radius: 999px;
+  }
+  .tab-btn {
     border: none;
     background: transparent;
     color: var(--muted);
-    font-size: 13px;
+    padding: 7px 16px;
+    border-radius: 999px;
+    font-size: 13.5px;
     font-weight: 500;
     cursor: pointer;
-    text-align: left;
-    transition: background 140ms ease, color 140ms ease;
+    transition: background 180ms ease, color 180ms ease;
   }
-  .nav-item:hover { background: var(--surface-hover); color: var(--ink-2); }
-  .nav-item.active { background: var(--surface-active); color: var(--ink); }
-  .nav-badge {
-    margin-left: auto;
-    font-size: 11px;
-    color: var(--muted);
-  }
-
-  .sidebar-foot {
-    margin-top: auto;
-    border-top: 1px solid var(--border);
-    padding-top: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .status-line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 8px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--green);
-    flex-shrink: 0;
-  }
-  .dot.open { background: var(--red); }
-
-  /* Main Workspace */
-  .main {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .topbar {
-    height: 54px;
-    border-bottom: 1px solid var(--border);
-    padding: 0 28px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    background: var(--bg);
-    position: sticky;
-    top: 0;
-    z-index: 10;
-  }
-  .page-title { font-size: 14px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
-  .endpoint-pill {
-    font-size: 11.5px;
-    color: var(--muted);
+  .tab-btn:hover { color: var(--ink); }
+  .tab-btn.active {
     background: var(--surface);
-    border: 1px solid var(--border);
-    padding: 3px 9px;
-    border-radius: 5px;
+    color: var(--ink);
+    box-shadow: 0 1px 3px rgba(22, 22, 20, 0.08);
   }
-  .top-actions { display: flex; align-items: center; gap: 8px; }
+  .nav-right { display: flex; align-items: center; gap: 10px; }
 
   .btn {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 11px;
-    border-radius: 6px;
+    gap: 7px;
+    padding: 9px 18px;
+    border-radius: 999px;
     border: 1px solid var(--border-strong);
     background: var(--surface);
     color: var(--ink);
-    font-size: 12.5px;
+    font-size: 13.5px;
     font-weight: 500;
     cursor: pointer;
     text-decoration: none;
-    transition: background 140ms ease, border-color 140ms ease;
+    transition: background 160ms ease, transform 140ms ease, border-color 160ms ease;
   }
-  .btn:hover { background: var(--surface-hover); }
-  .btn.primary {
+  .btn:hover { background: var(--stone); }
+  .btn.dark {
     background: var(--ink);
-    color: var(--bg);
+    color: var(--canvas);
     border-color: var(--ink);
   }
-  .btn.primary:hover { opacity: 0.9; }
-  .btn.danger {
-    color: var(--amber);
-    border-color: rgba(245, 158, 11, 0.35);
-    background: var(--amber-bg);
+  .btn.dark:hover { background: #2c2b28; }
+  .btn.clay {
+    background: var(--clay);
+    color: #fff;
+    border-color: var(--clay);
   }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn.clay:hover { filter: brightness(0.95); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
-  .content {
-    padding: 24px 28px 48px;
-    max-width: 1220px;
-    width: 100%;
+  /* Main Container */
+  .container {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 40px 28px 80px;
   }
   .view { display: none; }
   .view.active { display: block; }
 
-  /* Seamless Metric Strip (Vercel / Linear style) */
-  .metric-strip {
+  /* Editorial Hero Header */
+  .hero {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr;
+    gap: 32px;
+    align-items: end;
+    padding-bottom: 36px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 36px;
+  }
+  .hero h1 {
+    margin: 0;
+    font-size: clamp(2.4rem, 4.2vw, 3.5rem);
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .hero h1 em { color: var(--clay); font-style: italic; }
+  .hero-copy {
+    color: var(--muted);
+    font-size: 15.5px;
+    max-width: 44ch;
+    margin: 0 0 18px;
+  }
+  .hero-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--ink-2);
+    background: var(--stone);
+    padding: 6px 14px;
+    border-radius: 999px;
+  }
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--forest);
+  }
+  .live-dot.warn { background: var(--crimson); }
+
+  /* Editorial Metric Row */
+  .metrics-grid {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  .stat-card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    overflow: hidden;
-    box-shadow: var(--shadow);
+    border-radius: var(--radius);
+    padding: 22px 24px;
   }
-  .metric-cell {
-    padding: 18px 20px;
-    border-right: 1px solid var(--border);
+  .stat-card.highlight {
+    background: var(--stone);
+    border-color: transparent;
   }
-  .metric-cell:last-child { border-right: none; }
-  .m-label { font-size: 12px; color: var(--muted); font-weight: 500; }
-  .m-val {
-    font-size: 24px;
-    font-weight: 600;
-    letter-spacing: -0.03em;
-    margin-top: 6px;
-    line-height: 1.15;
+  .stat-label { font-size: 13px; color: var(--muted); font-weight: 500; }
+  .stat-val {
+    font-size: 34px;
+    line-height: 1.1;
+    margin-top: 10px;
+    letter-spacing: -0.025em;
   }
-  .m-sub { font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .pos { color: var(--green); }
-  .neg { color: var(--red); }
+  .stat-val.forest { color: var(--forest); }
+  .stat-val.clay { color: var(--clay); }
+  .stat-foot { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
 
-  /* Panels */
-  .grid-2 {
+  /* Two-Column Editorial Panels */
+  .split-2 {
     display: grid;
     grid-template-columns: 1.35fr 1fr;
-    gap: 18px;
-    margin-top: 18px;
+    gap: 22px;
   }
-  .panel {
+  .card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 18px 20px;
-    box-shadow: var(--shadow);
+    border-radius: var(--radius);
+    padding: 28px;
   }
-  .panel-head {
+  .card.warm { background: var(--stone); border-color: transparent; }
+  .card-head {
     display: flex;
-    align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 14px;
-  }
-  .panel-title { font-size: 13.5px; font-weight: 600; margin: 0; }
-  .panel-sub { font-size: 12px; color: var(--muted); }
-
-  /* Traffic Mix Stacked Bar */
-  .mix-bar {
-    height: 10px;
-    border-radius: 999px;
-    overflow: hidden;
-    display: flex;
-    background: var(--surface-active);
-    margin: 12px 0 10px;
-  }
-  .mix-seg { height: 100%; transition: width 220ms ease; }
-  .mix-legend {
-    display: flex;
+    align-items: flex-start;
     gap: 16px;
-    font-size: 12px;
-    color: var(--muted);
+    margin-bottom: 20px;
   }
-  .mix-legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .swatch { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
-
-  /* Provider Health Rows */
-  .provider-list { display: flex; flex-direction: column; gap: 8px; }
-  .provider-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 11px 12px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
+  .card-title {
+    margin: 0;
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -0.015em;
   }
-  .provider-name { font-weight: 500; font-size: 13px; }
-  .provider-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .card-desc { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); }
 
-  /* Pills / Tags */
+  /* Pills */
   .pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    padding: 2px 8px;
+    padding: 4px 11px;
     border-radius: 999px;
-    font-size: 11.5px;
-    font-weight: 500;
-  }
-  .pill.cache, .pill.closed { background: var(--green-bg); color: var(--green); }
-  .pill.fast { background: var(--blue-bg); color: var(--blue); }
-  .pill.frontier, .pill.half_open { background: var(--amber-bg); color: var(--amber); }
-  .pill.open { background: var(--red-bg); color: var(--red); }
-
-  /* Playground Split */
-  .play-grid {
-    display: grid;
-    grid-template-columns: 1fr 1.1fr;
-    gap: 18px;
-    align-items: start;
-  }
-  textarea {
-    width: 100%;
-    min-height: 112px;
-    background: var(--bg);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    padding: 12px;
-    font-size: 13.5px;
-    resize: vertical;
-  }
-  .preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-  .chip {
-    background: transparent;
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 4px 10px;
     font-size: 12px;
-    color: var(--muted);
-    cursor: pointer;
-    transition: background 140ms ease, color 140ms ease;
+    font-weight: 600;
   }
-  .chip:hover, .chip.active { background: var(--surface-active); color: var(--ink); border-color: var(--border-strong); }
+  .pill.cache, .pill.closed { background: var(--forest-soft); color: var(--forest); }
+  .pill.fast { background: var(--slate-soft); color: var(--slate); }
+  .pill.frontier, .pill.half_open { background: var(--clay-soft); color: var(--clay); }
+  .pill.open { background: var(--crimson-soft); color: var(--crimson); }
 
-  /* Pipeline Trace Steps */
-  .pipeline-steps { display: flex; flex-direction: column; gap: 10px; }
-  .p-step {
-    padding: 12px 14px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
-  }
-  .p-step-head {
+  /* Provider Health & Traffic Bar */
+  .provider-row {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 12px;
-    color: var(--muted);
+    padding: 14px 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 10px;
+  }
+  .mix-bar {
+    height: 12px;
+    border-radius: 999px;
+    overflow: hidden;
+    display: flex;
+    background: rgba(22, 22, 20, 0.08);
+    margin: 12px 0;
+  }
+  .mix-legend { display: flex; gap: 18px; font-size: 12.5px; color: var(--ink-2); }
+  .sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+
+  /* Playground */
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .chip {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .chip:hover, .chip.active { background: var(--ink); color: var(--canvas); border-color: var(--ink); }
+  textarea {
+    width: 100%;
+    min-height: 128px;
+    background: var(--canvas);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    padding: 16px;
+    font-size: 14.5px;
+    resize: vertical;
+  }
+  .trace-step {
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+  }
+  .trace-step-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    font-weight: 600;
     margin-bottom: 6px;
   }
-  .prob-track {
-    height: 6px;
+  .gauge {
+    height: 7px;
     border-radius: 999px;
-    background: var(--surface-active);
+    background: rgba(22, 22, 20, 0.08);
     overflow: hidden;
     margin-top: 8px;
   }
-  .prob-fill { height: 100%; border-radius: 999px; transition: width 220ms ease; }
-  .response-text {
-    margin-top: 10px;
-    padding: 12px;
-    border-radius: 8px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    font-size: 13px;
-    color: var(--ink-2);
-    white-space: pre-wrap;
-  }
+  .gauge > div { height: 100%; border-radius: 999px; transition: width 240ms ease; }
 
   /* Tables */
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   th {
     text-align: left;
-    font-size: 11.5px;
-    font-weight: 500;
+    font-size: 12px;
+    font-weight: 600;
     color: var(--muted);
-    padding: 9px 12px;
-    border-bottom: 1px solid var(--border);
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-strong);
   }
   td {
-    padding: 10px 12px;
+    padding: 13px 14px;
     border-bottom: 1px solid var(--border);
     color: var(--ink-2);
   }
-  tbody tr:hover { background: var(--surface-hover); }
-  .prompt-cell { max-width: 440px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  tbody tr:hover { background: var(--canvas); }
+  .prompt-cell { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   pre.prom {
     margin: 0;
-    padding: 14px;
-    background: var(--bg);
+    padding: 18px;
+    background: var(--canvas);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    font-size: 12px;
-    color: var(--ink-2);
+    border-radius: 12px;
+    font-size: 12.5px;
     overflow-x: auto;
     max-height: 280px;
   }
 
   @media (max-width: 960px) {
-    .shell { grid-template-columns: 1fr; }
-    .sidebar { height: auto; position: static; flex-direction: row; flex-wrap: wrap; align-items: center; }
-    .sidebar-foot { display: none; }
-    .nav { flex-direction: row; flex-wrap: wrap; }
-    .metric-strip { grid-template-columns: repeat(2, 1fr); }
-    .grid-2, .play-grid { grid-template-columns: 1fr; }
+    .hero, .split-2 { grid-template-columns: 1fr; }
+    .metrics-grid { grid-template-columns: repeat(2, 1fr); }
+    .nav { height: auto; padding: 14px 20px; flex-wrap: wrap; }
   }
 </style>
 </head>
 <body>
-<div class="shell">
-  <aside class="sidebar">
+<div class="nav-wrap">
+  <header class="nav">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-          <path d="M4 12h5l3-7 3 14 2-7h3" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </div>
-      <span class="brand-name">LLMGate</span>
-      <span class="brand-ver mono">v0.2</span>
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>LLMGate</span>
+      <span class="mono" style="font-size:12px;color:var(--muted);font-weight:400">/ v0.2</span>
     </div>
 
-    <nav class="nav" aria-label="Primary">
-      <button class="nav-item active" data-view="overview" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-        Overview
-      </button>
-      <button class="nav-item" data-view="playground" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-        Playground
-      </button>
-      <button class="nav-item" data-view="requests" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-        Requests
-        <span class="nav-badge mono" id="nav-req-count">0</span>
-      </button>
-      <button class="nav-item" data-view="benchmarks" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 20h18M7 16v-5M12 16V8M17 16v-9"/></svg>
-        Benchmarks
-      </button>
+    <nav class="nav-tabs" aria-label="Primary">
+      <button class="tab-btn active" data-view="overview" type="button">Overview</button>
+      <button class="tab-btn" data-view="playground" type="button">Playground</button>
+      <button class="tab-btn" data-view="requests" type="button">Requests</button>
+      <button class="tab-btn" data-view="benchmarks" type="button">Benchmarks</button>
     </nav>
 
-    <div class="sidebar-foot">
-      <div class="status-line">
-        <span class="dot" id="health-dot"></span>
-        <span id="health-text">Proxy healthy</span>
-      </div>
-      <div class="status-line mono" id="embedder-label" style="font-size:11px">embedder: loading...</div>
-      <button id="theme-btn" class="btn" style="width:100%;justify-content:center;margin-top:4px" type="button">Switch Theme</button>
+    <div class="nav-right">
+      <button id="fault-btn" class="btn" type="button">Simulate 429</button>
+      <button id="goto-play" class="btn dark" type="button">Test Router</button>
     </div>
-  </aside>
-
-  <div class="main">
-    <header class="topbar">
-      <div style="display:flex;align-items:center;gap:12px">
-        <h1 class="page-title" id="view-heading">Overview</h1>
-        <span class="endpoint-pill mono">POST /v1/chat/completions</span>
-      </div>
-      <div class="top-actions">
-        <button id="fault-btn" class="btn danger" type="button">Simulate 429</button>
-        <button id="reset-btn" class="btn" type="button">Reset Breakers</button>
-        <button id="goto-play-btn" class="btn primary" type="button">Test Prompt</button>
-      </div>
-    </header>
-
-    <main class="content">
-      <!-- VIEW 1: OVERVIEW -->
-      <section class="view active" id="view-overview">
-        <div class="metric-strip" id="metric-strip"></div>
-
-        <div class="grid-2">
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Cost vs. Quality Frontier</h2>
-                <div class="panel-sub">60-query mixed workload (lower cost left, higher quality up)</div>
-              </div>
-              <span class="pill cache mono" id="pareto-badge">-59.6% cost</span>
-            </div>
-            <div id="pareto-chart" style="height:210px"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Provider Health &amp; Traffic Mix</h2>
-                <div class="panel-sub">Automatic failover when breaker opens</div>
-              </div>
-            </div>
-            <div class="provider-list" id="breakers-box"></div>
-            <div style="margin-top:18px">
-              <div class="m-label">Routed Traffic Distribution</div>
-              <div class="mix-bar" id="mix-bar"></div>
-              <div class="mix-legend" id="mix-legend"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 2: PLAYGROUND -->
-      <section class="view" id="view-playground">
-        <div class="play-grid">
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Live Routing Playground</h2>
-                <div class="panel-sub">Test semantic cache hits, ML complexity scoring, and SSE streaming</div>
-              </div>
-            </div>
-            <div class="preset-row">
-              <button class="chip preset" data-p="Explain the difference between HTTP 401 and 403 status codes." type="button">Paraphrase (Cache)</button>
-              <button class="chip preset" data-p="What HTTP status code means Not Found?" type="button">Simple FAQ (Fast)</button>
-              <button class="chip preset" data-p="Architect a distributed rate limiter across 3 regions with Redis sharding and explain the consistency tradeoffs." type="button">System Design (Frontier)</button>
-            </div>
-            <textarea id="prompt-input">Explain the difference between HTTP 401 and 403 status codes.</textarea>
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;flex-wrap:wrap;gap:10px">
-              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);cursor:pointer">
-                <input id="bypass-chk" type="checkbox" /> Bypass semantic cache
-              </label>
-              <button id="send-btn" class="btn primary" type="button">Route &amp; Complete</button>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <div>
-                <h2 class="panel-title">Pipeline Decision Trace</h2>
-                <div class="panel-sub">Stage-by-stage execution breakdown</div>
-              </div>
-              <span class="mono panel-sub" id="trace-latency">—</span>
-            </div>
-            <div id="trace-panel" class="pipeline-steps">
-              <div class="p-step" style="color:var(--muted);text-align:center;padding:32px 16px">
-                Run a prompt on the left to inspect its cache similarity, ML complexity probability, and cost savings.
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- VIEW 3: REQUESTS -->
-      <section class="view" id="view-requests">
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Request Log</h2>
-              <div class="panel-sub">Persisted in SQLite with per-request savings accounting</div>
-            </div>
-            <div style="display:flex;gap:6px" id="tier-filters">
-              <button class="chip active" data-t="" type="button">All</button>
-              <button class="chip" data-t="cache" type="button">Cache</button>
-              <button class="chip" data-t="fast" type="button">Fast</button>
-              <button class="chip" data-t="frontier" type="button">Frontier</button>
-            </div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Tier</th>
-                <th>Model</th>
-                <th>Prompt</th>
-                <th>ML p(complex)</th>
-                <th>Latency</th>
-                <th>Cost</th>
-                <th>Saved</th>
-              </tr>
-            </thead>
-            <tbody id="log-rows"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- VIEW 4: BENCHMARKS & PROMETHEUS -->
-      <section class="view" id="view-benchmarks">
-        <div class="panel">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">60-Query Pareto Comparison</h2>
-              <div class="panel-sub">Always-Frontier vs. Always-Fast vs. LLMGate V2 (ML Router + Dense Cache)</div>
-            </div>
-            <button id="loadtest-btn" class="btn primary" type="button">Run 200-Req Load Test</button>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Strategy</th>
-                <th>Cache Hits</th>
-                <th>Fast</th>
-                <th>Frontier</th>
-                <th>Avg Quality</th>
-                <th>$/1k Req</th>
-                <th>Cost Delta</th>
-                <th>p50 ms</th>
-              </tr>
-            </thead>
-            <tbody id="bench-rows"></tbody>
-          </table>
-          <div id="loadtest-out" style="margin-top:14px"></div>
-        </div>
-
-        <div class="panel" style="margin-top:18px">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">Prometheus Metrics</h2>
-              <div class="panel-sub">Live scrape output from <code>GET /metrics</code></div>
-            </div>
-            <a href="/metrics" target="_blank" class="btn">Open Raw /metrics</a>
-          </div>
-          <pre class="prom mono" id="prom-box">Loading metrics...</pre>
-        </div>
-      </section>
-    </main>
-  </div>
+  </header>
 </div>
+
+<main class="container">
+  <!-- VIEW 1: OVERVIEW -->
+  <section class="view active" id="view-overview">
+    <div class="hero">
+      <div>
+        <h1 class="serif">Route every prompt to the <em>right</em> model, at half the cost.</h1>
+      </div>
+      <div>
+        <p class="hero-copy">
+          OpenAI-compatible proxy combining a trained <code style="font-size:13px">scikit-learn</code> complexity router, dense SQLite semantic cache, and automatic circuit-breaker failover.
+        </p>
+        <div class="hero-status">
+          <span class="live-dot" id="health-dot"></span>
+          <span id="health-text">All tiers healthy</span>
+          <span style="color:var(--muted)">·</span>
+          <span class="mono" style="font-size:12px" id="embedder-label">local-lsa-64d</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="metrics-grid" id="metrics-grid"></div>
+
+    <div class="split-2">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title serif">Cost vs. Quality Frontier</h2>
+            <p class="card-desc">60-query mixed workload comparing Always-Frontier, Always-Fast, and LLMGate V2.</p>
+          </div>
+          <span class="pill cache mono" id="pareto-pill">-59.6% cost</span>
+        </div>
+        <div id="pareto-chart" style="height:230px"></div>
+      </div>
+
+      <div class="card warm">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title serif">Provider Resilience</h2>
+            <p class="card-desc">Per-tier circuit breakers with automatic failover.</p>
+          </div>
+          <button id="reset-btn" class="btn" style="padding:6px 12px;font-size:12px" type="button">Reset</button>
+        </div>
+        <div id="breakers-box"></div>
+
+        <div style="margin-top:22px">
+          <div class="stat-label">Routed Traffic Mix</div>
+          <div class="mix-bar" id="mix-bar"></div>
+          <div class="mix-legend" id="mix-legend"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 2: PLAYGROUND -->
+  <section class="view" id="view-playground">
+    <div class="split-2">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title serif">Interactive Routing Playground</h2>
+            <p class="card-desc">Send any prompt to inspect cache similarity, ML complexity probability, and USD savings.</p>
+          </div>
+        </div>
+        <div class="presets">
+          <button class="chip preset" data-p="Explain the difference between HTTP 401 and 403 status codes." type="button">Paraphrase (Cache Hit)</button>
+          <button class="chip preset" data-p="What HTTP status code means Not Found?" type="button">Simple FAQ (Fast Tier)</button>
+          <button class="chip preset" data-p="Architect a distributed rate limiter across 3 regions with Redis sharding and explain the consistency tradeoffs." type="button">System Design (Frontier)</button>
+        </div>
+        <textarea id="prompt-input">Explain the difference between HTTP 401 and 403 status codes.</textarea>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px;flex-wrap:wrap;gap:12px">
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);cursor:pointer">
+            <input id="bypass-chk" type="checkbox" /> Bypass semantic cache
+          </label>
+          <button id="send-btn" class="btn clay" type="button">Route &amp; Complete</button>
+        </div>
+      </div>
+
+      <div class="card warm">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title serif">Decision Trace</h2>
+            <p class="card-desc">Live 3-stage pipeline telemetry.</p>
+          </div>
+          <span class="mono" style="font-size:13px;color:var(--muted)" id="trace-latency">—</span>
+        </div>
+        <div id="trace-panel">
+          <div class="trace-step" style="color:var(--muted);text-align:center;padding:38px 18px">
+            Choose a preset or enter a prompt on the left to watch LLMGate classify, cache-check, and route it live.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 3: REQUESTS -->
+  <section class="view" id="view-requests">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title serif">Recent Routed Requests</h2>
+          <p class="card-desc">Every request logged in SQLite with exact baseline savings.</p>
+        </div>
+        <div style="display:flex;gap:6px" id="tier-filters">
+          <button class="chip active" data-t="" type="button">All</button>
+          <button class="chip" data-t="cache" type="button">Cache</button>
+          <button class="chip" data-t="fast" type="button">Fast</button>
+          <button class="chip" data-t="frontier" type="button">Frontier</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Tier</th>
+            <th>Model</th>
+            <th>Prompt</th>
+            <th>ML p(complex)</th>
+            <th>Latency</th>
+            <th>Cost</th>
+            <th>Saved</th>
+          </tr>
+        </thead>
+        <tbody id="log-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- VIEW 4: BENCHMARKS -->
+  <section class="view" id="view-benchmarks">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title serif">60-Query Pareto &amp; Concurrent Load Benchmark</h2>
+          <p class="card-desc">Reproducible cost, quality, and async throughput metrics.</p>
+        </div>
+        <button id="loadtest-btn" class="btn dark" type="button">Run 200-Req Load Test</button>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Strategy</th>
+            <th>Cache Hits</th>
+            <th>Fast</th>
+            <th>Frontier</th>
+            <th>Avg Quality</th>
+            <th>$/1k Req</th>
+            <th>Cost Savings</th>
+            <th>p50 ms</th>
+          </tr>
+        </thead>
+        <tbody id="bench-rows"></tbody>
+      </table>
+      <div id="loadtest-out" style="margin-top:16px"></div>
+    </div>
+
+    <div class="card warm" style="margin-top:22px">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title serif">Prometheus Exposition</h2>
+          <p class="card-desc">Live metrics served at <code>GET /metrics</code>.</p>
+        </div>
+        <a href="/metrics" target="_blank" class="btn">Open /metrics</a>
+      </div>
+      <pre class="prom mono" id="prom-box">Loading metrics...</pre>
+    </div>
+  </section>
+</main>
 
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 let tierFilter = "";
 
-const VIEW_TITLES = {
-  overview: "Overview",
-  playground: "Routing Playground",
-  requests: "Request Log",
-  benchmarks: "Benchmarks & Telemetry",
-};
-
 function switchView(name) {
   document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
-  document.querySelectorAll(".nav-item").forEach(n => n.classList.remove("active"));
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
   $(`view-${name}`).classList.add("active");
-  document.querySelector(`.nav-item[data-view="${name}"]`).classList.add("active");
-  $("view-heading").textContent = VIEW_TITLES[name] || name;
+  document.querySelector(`.tab-btn[data-view="${name}"]`).classList.add("active");
   if (name === "benchmarks") loadPrometheus();
 }
 
-document.querySelectorAll(".nav-item").forEach(btn => {
-  btn.addEventListener("click", () => switchView(btn.dataset.view));
-});
-$("goto-play-btn").addEventListener("click", () => switchView("playground"));
+document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => switchView(b.dataset.view)));
+$("goto-play").addEventListener("click", () => switchView("playground"));
 
 async function refreshAll() {
   const [mRes, lRes] = await Promise.all([
@@ -685,24 +583,22 @@ async function refreshAll() {
 function renderMetrics(data) {
   const m = data.metrics;
   const rm = data.router_metrics || {};
-  $("nav-req-count").textContent = m.total_requests;
-  $("embedder-label").textContent = `embedder: ${data.embedder || "lsa"}`;
-
+  $("embedder-label").textContent = data.embedder || "local-lsa-64d";
   const anyOpen = (data.breakers || []).some(b => b.state === "open");
-  $("health-dot").className = anyOpen ? "dot open" : "dot";
+  $("health-dot").className = anyOpen ? "live-dot warn" : "live-dot";
   $("health-text").textContent = anyOpen ? "Failover active" : "All tiers healthy";
 
-  const cells = [
-    { label: "Cost Reduction", val: `${m.cost_reduction_pct.toFixed(1)}%`, sub: `Saved $${m.total_savings_usd.toFixed(5)} vs frontier`, cls: "pos" },
-    { label: "Semantic Cache Hit Rate", val: `${(m.cache_hit_rate * 100).toFixed(1)}%`, sub: `${m.cache_hits} hits · ${data.cache_entries} cached vectors`, cls: "pos" },
-    { label: "ML Router (5-Fold CV)", val: `AUC ${(rm.roc_auc || 0).toFixed(3)}`, sub: `F1 ${(rm.f1 || 0).toFixed(3)} · Acc ${((rm.accuracy || 0)*100).toFixed(1)}%`, cls: "" },
-    { label: "Median Latency (p50)", val: `${m.p50_latency_ms.toFixed(1)} ms`, sub: `p95 ${m.p95_latency_ms.toFixed(1)} ms · ${m.fallbacks} failovers`, cls: "" },
+  const cards = [
+    { label: "Cost Reduction", val: `${m.cost_reduction_pct.toFixed(1)}%`, foot: `Saved $${m.total_savings_usd.toFixed(5)} vs frontier`, cls: "forest", hl: true },
+    { label: "Semantic Cache", val: `${(m.cache_hit_rate * 100).toFixed(1)}%`, foot: `${m.cache_hits} hits · ${data.cache_entries} vectors`, cls: "clay", hl: false },
+    { label: "ML Router (5-Fold CV)", val: `${(rm.roc_auc || 0).toFixed(3)}`, foot: `ROC-AUC · F1 ${(rm.f1 || 0).toFixed(3)} · Acc ${((rm.accuracy || 0)*100).toFixed(1)}%`, cls: "", hl: false },
+    { label: "Median Latency", val: `${m.p50_latency_ms.toFixed(0)} ms`, foot: `p95 ${m.p95_latency_ms.toFixed(0)} ms · ${m.total_requests} requests`, cls: "", hl: false },
   ];
-  $("metric-strip").innerHTML = cells.map(c => `
-    <div class="metric-cell">
-      <div class="m-label">${c.label}</div>
-      <div class="m-val mono ${c.cls}">${c.val}</div>
-      <div class="m-sub mono">${c.sub}</div>
+  $("metrics-grid").innerHTML = cards.map(c => `
+    <div class="stat-card ${c.hl ? "highlight" : ""}">
+      <div class="stat-label">${c.label}</div>
+      <div class="stat-val serif ${c.cls}">${c.val}</div>
+      <div class="stat-foot mono">${c.foot}</div>
     </div>`).join("");
 }
 
@@ -710,8 +606,8 @@ function renderBreakers(breakers, m) {
   $("breakers-box").innerHTML = breakers.map(b => `
     <div class="provider-row">
       <div>
-        <div class="provider-name mono">${esc(b.provider)}</div>
-        <div class="provider-meta mono">Failures ${b.failure_count}/${b.failure_threshold}${b.last_error ? " · " + esc(b.last_error.slice(0, 38)) : ""}</div>
+        <div class="mono" style="font-weight:600;font-size:13.5px">${esc(b.provider)}</div>
+        <div class="mono" style="font-size:12px;color:var(--muted)">Failures ${b.failure_count}/${b.failure_threshold}</div>
       </div>
       <span class="pill ${esc(b.state)}">${esc(b.state.toUpperCase())}</span>
     </div>`).join("");
@@ -721,13 +617,13 @@ function renderBreakers(breakers, m) {
   const fPct = (m.fast_routes / total) * 100;
   const pPct = (m.frontier_routes / total) * 100;
   $("mix-bar").innerHTML = `
-    <div class="mix-seg" style="width:${cPct.toFixed(1)}%;background:var(--green)"></div>
-    <div class="mix-seg" style="width:${fPct.toFixed(1)}%;background:var(--blue)"></div>
-    <div class="mix-seg" style="width:${pPct.toFixed(1)}%;background:var(--amber)"></div>`;
+    <div style="width:${cPct.toFixed(1)}%;background:var(--forest)"></div>
+    <div style="width:${fPct.toFixed(1)}%;background:var(--slate)"></div>
+    <div style="width:${pPct.toFixed(1)}%;background:var(--clay)"></div>`;
   $("mix-legend").innerHTML = `
-    <span><i class="swatch" style="background:var(--green)"></i>Cache ${cPct.toFixed(0)}%</span>
-    <span><i class="swatch" style="background:var(--blue)"></i>Fast ${fPct.toFixed(0)}%</span>
-    <span><i class="swatch" style="background:var(--amber)"></i>Frontier ${pPct.toFixed(0)}%</span>`;
+    <span><i class="sw" style="background:var(--forest)"></i>Cache ${cPct.toFixed(0)}%</span>
+    <span><i class="sw" style="background:var(--slate)"></i>Fast ${fPct.toFixed(0)}%</span>
+    <span><i class="sw" style="background:var(--clay)"></i>Frontier ${pPct.toFixed(0)}%</span>`;
 }
 
 async function loadBenchmark() {
@@ -735,7 +631,7 @@ async function loadBenchmark() {
   const data = await res.json();
   const items = data.benchmarks || [];
   const gate = items.find(i => i.strategy.includes("LLMGate"));
-  if (gate) $("pareto-badge").textContent = `-${gate.cost_reduction_pct.toFixed(1)}% cost · ${(gate.avg_quality*100).toFixed(1)}% quality`;
+  if (gate) $("pareto-pill").textContent = `-${gate.cost_reduction_pct.toFixed(1)}% cost · ${(gate.avg_quality*100).toFixed(1)}% quality`;
 
   $("bench-rows").innerHTML = items.map(b => `
     <tr>
@@ -745,42 +641,41 @@ async function loadBenchmark() {
       <td class="mono">${b.frontier_routes}</td>
       <td class="mono">${(b.avg_quality * 100).toFixed(1)}%</td>
       <td class="mono">$${b.cost_per_1k_usd.toFixed(2)}</td>
-      <td class="mono ${b.cost_reduction_pct > 0 ? "pos" : ""}">${b.cost_reduction_pct > 0 ? "-" : ""}${b.cost_reduction_pct.toFixed(1)}%</td>
+      <td class="mono" style="color:${b.cost_reduction_pct > 0 ? "var(--forest)" : "var(--muted)"}">${b.cost_reduction_pct > 0 ? "-" : ""}${b.cost_reduction_pct.toFixed(1)}%</td>
       <td class="mono">${b.p50_latency_ms.toFixed(1)}</td>
     </tr>`).join("");
 
-  const maxCost = Math.max(...items.map(i => i.cost_per_1k_usd), 2.0) * 1.12;
-  const w = 520, h = 205, padL = 44, padR = 24, padT = 20, padB = 34;
+  const maxCost = Math.max(...items.map(i => i.cost_per_1k_usd), 2.0) * 1.14;
+  const w = 540, h = 225, padL = 46, padR = 26, padT = 22, padB = 36;
   const mapX = c => padL + (c / maxCost) * (w - padL - padR);
   const mapY = q => h - padB - ((q - 0.88) / 0.12) * (h - padT - padB);
 
-  const yTicks = [0.90, 0.94, 0.98, 1.00];
-  const grid = yTicks.map(t => {
+  const grid = [0.90, 0.94, 0.98, 1.00].map(t => {
     const y = mapY(t).toFixed(1);
-    return `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3"/>
-            <text x="${padL-8}" y="${Number(y)+3}" text-anchor="end" fill="var(--muted)" font-size="10" class="mono">${(t*100).toFixed(0)}%</text>`;
+    return `<line x1="${padL}" y1="${y}" x2="${w-padR}" y2="${y}" stroke="rgba(22,22,20,0.09)" stroke-dasharray="3 4"/>
+            <text x="${padL-10}" y="${Number(y)+4}" text-anchor="end" fill="#6f6d65" font-size="10.5" class="mono">${(t*100).toFixed(0)}%</text>`;
   }).join("");
 
   const pts = items.map(b => {
     const x = mapX(b.cost_per_1k_usd);
     const y = Math.max(padT, Math.min(h - padB, mapY(b.avg_quality)));
     const isGate = b.strategy.includes("LLMGate");
-    const col = isGate ? "var(--green)" : (b.strategy.includes("Fast") ? "var(--blue)" : "var(--amber)");
-    const shortName = isGate ? "LLMGate V2" : b.strategy;
-    const anchor = x > w - 130 ? "end" : "start";
-    const dx = anchor === "end" ? -12 : 12;
+    const col = isGate ? "#1b6b4f" : (b.strategy.includes("Fast") ? "#2b4c7e" : "#c86442");
+    const label = isGate ? "LLMGate V2" : b.strategy;
+    const anchor = x > w - 140 ? "end" : "start";
+    const dx = anchor === "end" ? -14 : 14;
     return `
-      ${isGate ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="12" fill="var(--green-bg)"/>` : ""}
-      <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isGate ? 6 : 5}" fill="${col}"/>
-      <text x="${(x+dx).toFixed(1)}" y="${(y-2).toFixed(1)}" text-anchor="${anchor}" fill="var(--ink)" font-size="11" font-weight="${isGate ? 600 : 500}">${esc(shortName)}</text>
-      <text x="${(x+dx).toFixed(1)}" y="${(y+11).toFixed(1)}" text-anchor="${anchor}" fill="var(--muted)" font-size="10" class="mono">$${b.cost_per_1k_usd.toFixed(2)}/1k · ${(b.avg_quality*100).toFixed(1)}%</text>`;
+      ${isGate ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="15" fill="rgba(27,107,79,0.12)"/>` : ""}
+      <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${isGate ? 6.5 : 5.5}" fill="${col}"/>
+      <text x="${(x+dx).toFixed(1)}" y="${(y-2).toFixed(1)}" text-anchor="${anchor}" fill="#161614" font-size="12" font-weight="${isGate ? 700 : 600}">${esc(label)}</text>
+      <text x="${(x+dx).toFixed(1)}" y="${(y+13).toFixed(1)}" text-anchor="${anchor}" fill="#6f6d65" font-size="10.5" class="mono">$${b.cost_per_1k_usd.toFixed(2)}/1k · ${(b.avg_quality*100).toFixed(1)}%</text>`;
   }).join("");
 
   $("pareto-chart").innerHTML = `
     <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" role="img" aria-label="Cost vs Quality Frontier">
       ${grid}
-      <line x1="${padL}" y1="${h-padB}" x2="${w-padR}" y2="${h-padB}" stroke="var(--border-strong)"/>
-      <text x="${(padL+w-padR)/2}" y="${h-8}" text-anchor="middle" fill="var(--muted)" font-size="10.5">Cost per 1,000 requests (USD) — lower is better</text>
+      <line x1="${padL}" y1="${h-padB}" x2="${w-padR}" y2="${h-padB}" stroke="rgba(22,22,20,0.18)"/>
+      <text x="${(padL+w-padR)/2}" y="${h-8}" text-anchor="middle" fill="#6f6d65" font-size="11">Cost per 1,000 requests (USD) — lower is better</text>
       ${pts}
     </svg>`;
 }
@@ -794,7 +689,7 @@ function renderLogs(logs) {
       <td class="mono">${l.complexity_score.toFixed(2)}</td>
       <td class="mono">${l.latency_ms.toFixed(1)} ms</td>
       <td class="mono">$${l.cost_usd.toFixed(5)}</td>
-      <td class="mono pos">$${l.savings_usd.toFixed(5)}</td>
+      <td class="mono" style="color:var(--forest)">$${l.savings_usd.toFixed(5)}</td>
     </tr>`).join("");
 }
 
@@ -820,34 +715,31 @@ $("send-btn").addEventListener("click", async () => {
 
     $("trace-latency").textContent = `${d.latency_ms.toFixed(1)} ms`;
     const pct = Math.round(d.complexity_score * 100);
-    const fillCol = d.complexity_score >= 0.5 ? "var(--amber)" : "var(--blue)";
+    const col = d.complexity_score >= 0.5 ? "var(--clay)" : "var(--slate)";
     $("trace-panel").innerHTML = `
-      <div class="p-step">
-        <div class="p-step-head"><span>1. Dense Semantic Cache</span><span class="pill ${d.cache_hit ? "cache" : "fast"}">${d.cache_hit ? `HIT (sim ${d.cache_similarity.toFixed(2)})` : "MISS"}</span></div>
-        <div class="mono" style="font-size:12px;color:var(--muted)">${d.cache_hit ? "Served directly from SQLite vector store at $0.00" : "Forwarded to ML complexity router"}</div>
+      <div class="trace-step">
+        <div class="trace-step-head"><span>1. Dense Semantic Cache</span><span class="pill ${d.cache_hit ? "cache" : "fast"}">${d.cache_hit ? `HIT · sim ${d.cache_similarity.toFixed(2)}` : "MISS"}</span></div>
+        <div class="mono" style="font-size:12.5px;color:var(--muted)">${d.cache_hit ? "Served from SQLite dense vector store at $0.00" : "Forwarded to ML complexity classifier"}</div>
       </div>
-      <div class="p-step">
-        <div class="p-step-head"><span>2. ML Complexity Classifier</span><span class="mono">p(complex) = ${d.complexity_score.toFixed(2)}</span></div>
-        <div class="prob-track"><div class="prob-fill" style="width:${pct}%;background:${fillCol}"></div></div>
+      <div class="trace-step">
+        <div class="trace-step-head"><span>2. ML Complexity Classifier</span><span class="mono">p(complex) = ${d.complexity_score.toFixed(2)}</span></div>
+        <div class="gauge"><div style="width:${pct}%;background:${col}"></div></div>
       </div>
-      <div class="p-step">
-        <div class="p-step-head"><span>3. Selected Tier &amp; Cost</span><span class="pill ${esc(d.tier)}">${esc(d.tier.toUpperCase())}${d.fallback_used ? " · FALLBACK" : ""}</span></div>
-        <div class="mono" style="font-size:12px">Model: ${esc(d.model)} · Cost: $${d.cost_usd.toFixed(5)} · <span class="pos">Saved $${d.savings_usd.toFixed(5)}</span></div>
+      <div class="trace-step">
+        <div class="trace-step-head"><span>3. Selected Tier &amp; Savings</span><span class="pill ${esc(d.tier)}">${esc(d.tier.toUpperCase())}${d.fallback_used ? " · FALLBACK" : ""}</span></div>
+        <div class="mono" style="font-size:12.5px">Model: ${esc(d.model)} · Cost: $${d.cost_usd.toFixed(5)} · <strong style="color:var(--forest)">Saved $${d.savings_usd.toFixed(5)}</strong></div>
       </div>
-      <div class="response-text">${esc(d.content)}</div>`;
+      <div class="trace-step" style="background:var(--surface)">${esc(d.content)}</div>`;
     await refreshAll();
   } catch (err) {
-    $("trace-panel").innerHTML = `<div class="p-step neg">${esc(err.message)}</div>`;
+    $("trace-panel").innerHTML = `<div class="trace-step" style="color:var(--crimson)">${esc(err.message)}</div>`;
   } finally {
     btn.disabled = false;
     btn.textContent = "Route & Complete";
   }
 });
 
-document.querySelectorAll(".preset").forEach(b => b.addEventListener("click", () => {
-  $("prompt-input").value = b.dataset.p;
-}));
-
+document.querySelectorAll(".preset").forEach(b => b.addEventListener("click", () => { $("prompt-input").value = b.dataset.p; }));
 $("tier-filters").querySelectorAll(".chip").forEach(b => b.addEventListener("click", () => {
   $("tier-filters").querySelectorAll(".chip").forEach(x => x.classList.remove("active"));
   b.classList.add("active");
@@ -863,8 +755,8 @@ $("loadtest-btn").addEventListener("click", async () => {
     const res = await fetch("/api/loadtest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests: 200, concurrency: 20 }) });
     const d = await res.json();
     $("loadtest-out").innerHTML = `
-      <div class="p-step mono" style="font-size:12.5px">
-        <span class="pos">${d.throughput_rps} req/s</span> (${d.total_requests} reqs @ concurrency ${d.concurrency} in ${d.wall_time_s}s) ·
+      <div class="trace-step mono" style="font-size:13px">
+        <strong style="color:var(--forest)">${d.throughput_rps} req/s</strong> (${d.total_requests} reqs @ concurrency ${d.concurrency} in ${d.wall_time_s}s) ·
         Cache hit ${(d.cache_hit_rate * 100).toFixed(1)}% ·
         Proxy overhead: p50=${d.proxy_p50_ms}ms · p95=${d.proxy_p95_ms}ms · p99=${d.proxy_p99_ms}ms
       </div>`;
@@ -886,11 +778,6 @@ $("reset-btn").addEventListener("click", async () => {
   await fetch("/api/reset-breakers", { method: "POST" });
   $("bypass-chk").checked = false;
   await refreshAll();
-});
-
-$("theme-btn").addEventListener("click", () => {
-  const html = document.documentElement;
-  html.setAttribute("data-theme", html.getAttribute("data-theme") === "dark" ? "light" : "dark");
 });
 
 refreshAll();
