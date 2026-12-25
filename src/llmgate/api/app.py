@@ -1,19 +1,30 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import json
 import time
+from contextlib import asynccontextmanager
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 
-from llmgate.adapters.providers import GeminiProvider, LLMProvider, OllamaProvider, SimulatedProvider
+from llmgate.adapters.providers import (
+    GeminiProvider,
+    LLMProvider,
+    OllamaProvider,
+    OpenAICompatProvider,
+    SimulatedProvider,
+)
+from llmgate.benchmarks.loadtest import run_load_test
 from llmgate.benchmarks.workload import WORKLOAD_60, run_pareto_benchmark
 from llmgate.domain.models import CompletionRequest, Tier
 from llmgate.gateway.pipeline import LLMGateway
+from llmgate.resilience.rate_limit import BudgetExceeded, RateLimitExceeded
 
 UI_HTML_PATH = Path(__file__).with_name("ui.html")
 
@@ -24,6 +35,11 @@ def _build_providers(mode: str) -> tuple[LLMProvider, LLMProvider]:
             GeminiProvider("gemini-2.0-flash", Tier.FAST),
             GeminiProvider("gemini-2.5-pro", Tier.FRONTIER),
         )
+    if mode == "openai":
+        return (
+            OpenAICompatProvider("gpt-4o-mini", Tier.FAST),
+            OpenAICompatProvider("gpt-4o", Tier.FRONTIER),
+        )
     if mode == "ollama":
         return (
             OllamaProvider("llama3.1", Tier.FAST),
@@ -33,6 +49,13 @@ def _build_providers(mode: str) -> tuple[LLMProvider, LLMProvider]:
         SimulatedProvider("gemini-2.0-flash", Tier.FAST),
         SimulatedProvider("gemini-2.5-pro", Tier.FRONTIER),
     )
+
+
+def _extract_api_key(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()[:32] or "default"
+    return request.headers.get("x-api-key", "default")[:32] or "default"
 
 
 def create_app(
@@ -47,7 +70,6 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
         if seed_demo and gw.telemetry.metrics()["total_requests"] == 0:
-            # Seed 24 representative requests so Control Plane shows live routing + cache hits immediately
             sample = WORKLOAD_60[:10] + WORKLOAD_60[24:31] + WORKLOAD_60[42:49]
             for prompt in sample:
                 await gw.complete(CompletionRequest(prompt=prompt))
@@ -61,9 +83,17 @@ def create_app(
             {
                 "status": "ok",
                 "mode": mode,
+                "embedder": gw.cache.embedder.name,
+                "router_metrics": asdict(gw.router.metrics),
                 "cache_entries": gw.cache.count(),
                 "breakers": [b.model_dump() for b in gw.circuit_snapshots()],
             }
+        )
+
+    async def prometheus_metrics(_: Request) -> PlainTextResponse:
+        return PlainTextResponse(
+            gw.render_prometheus_metrics(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
         )
 
     async def get_metrics(_: Request) -> JSONResponse:
@@ -71,6 +101,9 @@ def create_app(
             {
                 "metrics": gw.telemetry.metrics(),
                 "cache_entries": gw.cache.count(),
+                "embedder": gw.cache.embedder.name,
+                "router_metrics": asdict(gw.router.metrics),
+                "tenants": gw.tenant_guard.snapshot(),
                 "breakers": [b.model_dump() for b in gw.circuit_snapshots()],
             }
         )
@@ -87,6 +120,13 @@ def create_app(
             benchmark_cache["results"] = [s.model_dump() for s in summaries]
         return JSONResponse({"benchmarks": benchmark_cache["results"]})
 
+    async def trigger_loadtest(request: Request) -> JSONResponse:
+        body = await request.json() if await request.body() else {}
+        total = min(500, int(body.get("requests", 200)))
+        conc = min(50, int(body.get("concurrency", 20)))
+        res = await run_load_test(total_requests=total, concurrency=conc, db_path=db_path.parent / "loadtest_ui.db")
+        return JSONResponse(res)
+
     async def complete_playground(request: Request) -> JSONResponse:
         body = await request.json()
         prompt = str(body.get("prompt", "")).strip()
@@ -97,14 +137,19 @@ def create_app(
         bypass_cache = bool(body.get("bypass_cache", False))
         try:
             resp = await gw.complete(
-                CompletionRequest(prompt=prompt, force_tier=force_tier, bypass_cache=bypass_cache)
+                CompletionRequest(prompt=prompt, force_tier=force_tier, bypass_cache=bypass_cache),
+                api_key=_extract_api_key(request),
             )
             return JSONResponse(resp.model_dump())
+        except RateLimitExceeded as exc:
+            return JSONResponse({"error": str(exc)}, status_code=429, headers={"Retry-After": str(int(exc.retry_after_s) + 1)})
+        except BudgetExceeded as exc:
+            return JSONResponse({"error": str(exc)}, status_code=402)
         except Exception as exc:
             return JSONResponse({"error": str(exc)}, status_code=503)
 
-    async def openai_chat_completions(request: Request) -> JSONResponse:
-        """OpenAI-compatible /v1/chat/completions endpoint."""
+    async def openai_chat_completions(request: Request) -> JSONResponse | StreamingResponse:
+        """OpenAI-compatible /v1/chat/completions supporting both JSON and SSE stream: true."""
         body = await request.json()
         messages = body.get("messages") or []
         system_parts = [m.get("content", "") for m in messages if m.get("role") == "system"]
@@ -114,6 +159,9 @@ def create_app(
             return JSONResponse({"error": {"message": "No user message provided"}}, status_code=400)
 
         bypass_cache = request.headers.get("x-llmgate-bypass-cache", "").lower() == "true"
+        stream = bool(body.get("stream", False))
+        api_key = _extract_api_key(request)
+
         try:
             resp = await gw.complete(
                 CompletionRequest(
@@ -121,10 +169,47 @@ def create_app(
                     system_prompt="\n".join(str(s) for s in system_parts),
                     bypass_cache=bypass_cache,
                     max_tokens=int(body.get("max_tokens", 512)),
-                )
+                ),
+                api_key=api_key,
             )
+        except RateLimitExceeded as exc:
+            return JSONResponse(
+                {"error": {"message": str(exc), "type": "rate_limit_error"}},
+                status_code=429,
+                headers={"Retry-After": str(int(exc.retry_after_s) + 1)},
+            )
+        except BudgetExceeded as exc:
+            return JSONResponse({"error": {"message": str(exc), "type": "budget_exceeded"}}, status_code=402)
         except Exception as exc:
             return JSONResponse({"error": {"message": str(exc)}}, status_code=503)
+
+        if stream:
+            async def _sse_gen() -> AsyncIterator[str]:
+                created = int(time.time())
+                words = resp.content.split(" ")
+                for i, word in enumerate(words):
+                    token = word if i == 0 else " " + word
+                    chunk = {
+                        "id": f"chatcmpl-{resp.request_id}",
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": resp.model,
+                        "choices": [{"index": 0, "delta": {"content": token}, "finish_reason": None}],
+                    }
+                    yield f"data: {json.dumps(chunk)}\n\n"
+                    await asyncio.sleep(0)
+                final_chunk = {
+                    "id": f"chatcmpl-{resp.request_id}",
+                    "object": "chat.completion.chunk",
+                    "created": created,
+                    "model": resp.model,
+                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                    "x_llmgate": {"tier": resp.tier.value, "cache_hit": resp.cache_hit, "cost_usd": resp.cost_usd},
+                }
+                yield f"data: {json.dumps(final_chunk)}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(_sse_gen(), media_type="text/event-stream")
 
         return JSONResponse(
             {
@@ -176,10 +261,12 @@ def create_app(
 
     routes = [
         Route("/", index),
+        Route("/metrics", prometheus_metrics),
         Route("/api/health", health),
         Route("/api/metrics", get_metrics),
         Route("/api/logs", get_logs),
         Route("/api/benchmark", get_benchmark),
+        Route("/api/loadtest", trigger_loadtest, methods=["POST"]),
         Route("/api/complete", complete_playground, methods=["POST"]),
         Route("/api/fault", inject_fault, methods=["POST"]),
         Route("/api/reset-breakers", reset_breakers, methods=["POST"]),

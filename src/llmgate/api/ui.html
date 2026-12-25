@@ -208,6 +208,8 @@
       </div>
     </div>
     <div class="actions">
+      <a href="/metrics" target="_blank" class="btn" style="text-decoration:none">Prometheus /metrics</a>
+      <button id="loadtest-btn" class="btn" type="button">Run 200-Req Load Test</button>
       <button id="fault-btn" class="btn warn" type="button">Simulate 429 on Fast Tier</button>
       <button id="reset-btn" class="btn" type="button">Reset Breakers</button>
       <button id="theme-btn" class="btn" type="button">Theme</button>
@@ -308,12 +310,13 @@ async function refreshAll() {
 
 function renderKpis(data) {
   const m = data.metrics;
+  const rm = data.router_metrics || {};
   const items = [
     { label: "Cost reduction", val: `${m.cost_reduction_pct.toFixed(1)}%`, sub: `Saved $${m.total_savings_usd.toFixed(5)}`, cls: "pos" },
-    { label: "Cache hit rate", val: `${(m.cache_hit_rate * 100).toFixed(1)}%`, sub: `${m.cache_hits} hits · ${data.cache_entries} cached`, cls: "pos" },
+    { label: "Semantic cache", val: `${(m.cache_hit_rate * 100).toFixed(1)}%`, sub: `${m.cache_hits} hits · ${esc(data.embedder || "lsa")}`, cls: "pos" },
+    { label: "ML Router (5-fold CV)", val: `AUC ${(rm.roc_auc || 0).toFixed(3)}`, sub: `F1 ${(rm.f1 || 0).toFixed(3)} · Acc ${((rm.accuracy || 0)*100).toFixed(1)}%`, cls: "pos" },
     { label: "p50 / p95 latency", val: `${m.p50_latency_ms.toFixed(1)} ms`, sub: `p95: ${m.p95_latency_ms.toFixed(1)} ms`, cls: "" },
-    { label: "Traffic mix", val: `${m.fast_routes}F / ${m.frontier_routes}P`, sub: `${m.total_requests} total requests`, cls: "" },
-    { label: "Fallbacks triggered", val: `${m.fallbacks}`, sub: "Auto-recovered requests", cls: m.fallbacks > 0 ? "pos" : "" },
+    { label: "Traffic & failovers", val: `${m.fast_routes}F / ${m.frontier_routes}P`, sub: `${m.fallbacks} auto-failovers`, cls: m.fallbacks > 0 ? "pos" : "" },
   ];
   $("kpi-strip").innerHTML = items.map(k => `
     <div class="panel">
@@ -419,6 +422,27 @@ $("tier-filters").querySelectorAll(".chip").forEach(b => b.addEventListener("cli
   tierFilter = b.getAttribute("data-t");
   refreshAll();
 }));
+
+$("loadtest-btn").addEventListener("click", async () => {
+  const btn = $("loadtest-btn");
+  btn.disabled = true;
+  btn.textContent = "Running 200 req...";
+  try {
+    const res = await fetch("/api/loadtest", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requests: 200, concurrency: 20 }) });
+    const d = await res.json();
+    $("play-result").style.color = "var(--ink)";
+    $("play-result").innerHTML = `
+      <strong>Concurrent Load Test (${d.total_requests} reqs @ concurrency ${d.concurrency}):</strong>
+      <div class="mono" style="margin-top:6px">
+        Throughput: <span class="pos">${d.throughput_rps} req/s</span> ·
+        Cache hit: ${(d.cache_hit_rate * 100).toFixed(1)}% ·
+        Proxy overhead p50=${d.proxy_p50_ms}ms / p95=${d.proxy_p95_ms}ms / p99=${d.proxy_p99_ms}ms
+      </div>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Run 200-Req Load Test";
+  }
+});
 
 $("fault-btn").addEventListener("click", async () => {
   await fetch("/api/fault", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tier: "fast", failures: 3 }) });

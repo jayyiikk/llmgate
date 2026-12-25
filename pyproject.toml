@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llmgate"
-version = "0.1.0"
-description = "Cost-aware semantic LLM router, cache, and circuit-breaker proxy with live observability."
+version = "0.2.0"
+description = "Cost-aware ML LLM router, dense semantic cache, circuit-breaker proxy, and OpenAI-compatible gateway."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -14,6 +14,8 @@ dependencies = [
   "httpx>=0.27",
   "starlette>=0.37",
   "uvicorn>=0.30",
+  "numpy>=1.26",
+  "scikit-learn>=1.4",
 ]
 
 [project.optional-dependencies]

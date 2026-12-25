@@ -144,3 +144,46 @@ class OllamaProvider:
             completion_tokens=int(data.get("eval_count") or len(text) // 4),
             latency_ms=latency_ms,
         )
+
+
+class OpenAICompatProvider:
+    """Async OpenAI-compatible provider (OpenAI, Groq, Together, DeepSeek, vLLM)."""
+
+    def __init__(
+        self,
+        model: str,
+        tier: Tier,
+        api_key: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
+        self.model = model
+        self.tier = tier
+        self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
+        self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+        if not self.api_key:
+            raise ValueError("OPENAI_API_KEY is required for OpenAICompatProvider")
+
+    async def generate(self, prompt: str, system_prompt: str = "", max_tokens: int = 512) -> ProviderResult:
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+        t0 = time.perf_counter()
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                f"{self.base_url}/chat/completions",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                json={"model": self.model, "messages": messages, "max_tokens": max_tokens},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        text = str(data["choices"][0]["message"]["content"])
+        usage = data.get("usage") or {}
+        return ProviderResult(
+            content=text,
+            model=self.model,
+            prompt_tokens=int(usage.get("prompt_tokens") or len(prompt) // 4),
+            completion_tokens=int(usage.get("completion_tokens") or len(text) // 4),
+            latency_ms=latency_ms,
+        )
