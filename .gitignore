@@ -9,3 +9,5 @@ build/
 .env
 data/
 !data/.gitkeep
+frontend/node_modules/
+src/llmgate/api/dist/

@@ -11,7 +11,8 @@ from typing import Any, AsyncIterator
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
 from llmgate.adapters.providers import (
     GeminiProvider,
@@ -27,6 +28,7 @@ from llmgate.gateway.pipeline import LLMGateway
 from llmgate.resilience.rate_limit import BudgetExceeded, RateLimitExceeded
 
 UI_HTML_PATH = Path(__file__).with_name("ui.html")
+DIST_DIR = Path(__file__).with_name("dist")
 
 
 def _build_providers(mode: str) -> tuple[LLMProvider, LLMProvider]:
@@ -76,6 +78,9 @@ def create_app(
         yield
 
     async def index(_: Request) -> HTMLResponse:
+        built_index = DIST_DIR / "index.html"
+        if built_index.exists():
+            return HTMLResponse(built_index.read_text(encoding="utf-8"))
         return HTMLResponse(UI_HTML_PATH.read_text(encoding="utf-8"))
 
     async def health(_: Request) -> JSONResponse:
@@ -259,7 +264,7 @@ def create_app(
                 p.fail_next = 0
         return JSONResponse({"ok": True, "breakers": [b.model_dump() for b in gw.circuit_snapshots()]})
 
-    routes = [
+    routes: list[Route | Mount] = [
         Route("/", index),
         Route("/metrics", prometheus_metrics),
         Route("/api/health", health),
@@ -272,4 +277,7 @@ def create_app(
         Route("/api/reset-breakers", reset_breakers, methods=["POST"]),
         Route("/v1/chat/completions", openai_chat_completions, methods=["POST"]),
     ]
+    assets_dir = DIST_DIR / "assets"
+    if assets_dir.exists():
+        routes.append(Mount("/assets", app=StaticFiles(directory=str(assets_dir)), name="assets"))
     return Starlette(routes=routes, lifespan=lifespan)

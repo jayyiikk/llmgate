@@ -6,14 +6,20 @@ on:
   pull_request:
 
 jobs:
-  test-and-benchmark:
+  test-and-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build React + TypeScript + Tailwind frontend
+        working-directory: frontend
+        run: npm install && npm run build
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      - name: Install Python dependencies
         run: pip install -e ".[dev]"
       - name: Run unit, circuit-breaker, cache, and API tests
         run: pytest -v
