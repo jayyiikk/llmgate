@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import math
 import sqlite3
 from pathlib import Path
@@ -33,16 +34,18 @@ class TelemetryStore:
     def __init__(self, db_path: Path = Path("data/llmgate.db")) -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(TELEMETRY_SCHEMA)
+            conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         return conn
 
     def record(self, prompt: str, resp: CompletionResponse) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO request_logs (
@@ -70,6 +73,7 @@ class TelemetryStore:
                     resp.created_at,
                 ),
             )
+            conn.commit()
 
     def recent_logs(self, limit: int = 50, tier: str | None = None) -> list[RequestLog]:
         q = "SELECT * FROM request_logs "
@@ -79,7 +83,7 @@ class TelemetryStore:
             params.append(tier)
         q += "ORDER BY rowid DESC LIMIT ?"
         params.append(limit)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(q, params).fetchall()
         return [
             RequestLog(
@@ -103,7 +107,7 @@ class TelemetryStore:
         ]
 
     def metrics(self) -> dict[str, Any]:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT tier, cache_hit, fallback_used, latency_ms, cost_usd, baseline_frontier_cost_usd, savings_usd "
                 "FROM request_logs"
@@ -149,8 +153,9 @@ class TelemetryStore:
         }
 
     def clear(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("DELETE FROM request_logs")
+            conn.commit()
 
 
 def _pct(sorted_vals: list[float], pct: float) -> float:

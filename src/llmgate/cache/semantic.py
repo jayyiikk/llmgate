@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 import re
@@ -128,11 +129,13 @@ class SemanticCache:
         self.max_entries = max_entries
         self.embedder = embedder or LocalDenseEmbedder()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(CACHE_SCHEMA)
+            conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -143,7 +146,7 @@ class SemanticCache:
         if float(np.linalg.norm(q_vec)) < 1e-8:
             return None
 
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT cache_id, prompt, vector_json, response, model, created_at, ttl_s "
                 "FROM semantic_cache WHERE entities_key = ?",
@@ -165,11 +168,12 @@ class SemanticCache:
             return None
 
         hit_row = valid_rows[best_idx]
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "UPDATE semantic_cache SET last_accessed_at = ? WHERE cache_id = ?",
                 (now, hit_row["cache_id"]),
             )
+            conn.commit()
         return CacheEntry(
             cache_id=hit_row["cache_id"],
             prompt=hit_row["prompt"],
@@ -184,7 +188,7 @@ class SemanticCache:
         cache_id = uuid.uuid4().hex[:10]
         ent_key = _extract_entities_key(prompt)
         vec = [round(float(x), 5) for x in self.embedder.embed(prompt)]
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute(
                 "INSERT INTO semantic_cache "
                 "(cache_id, prompt, entities_key, vector_json, response, model, created_at, last_accessed_at, ttl_s) "
@@ -200,13 +204,15 @@ class SemanticCache:
                     "SELECT cache_id FROM semantic_cache ORDER BY last_accessed_at ASC LIMIT ?)",
                     (excess,),
                 )
+            conn.commit()
         return cache_id
 
     def count(self) -> int:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             row = conn.execute("SELECT COUNT(*) AS c FROM semantic_cache").fetchone()
         return int(row["c"]) if row else 0
 
     def clear(self) -> None:
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             conn.execute("DELETE FROM semantic_cache")
+            conn.commit()

@@ -127,3 +127,10 @@ def test_openai_streaming_prometheus_and_control_plane_api(tmp_path: Path):
         assert "text/event-stream" in sse.headers["content-type"]
         assert "chat.completion.chunk" in sse.text
         assert "data: [DONE]" in sse.text
+        assert "x-request-id" in sse.headers
+
+        # Runtime config API
+        cfg = client.patch("/api/config", json={"frontier_threshold": 0.6, "similarity_threshold": 0.85})
+        assert cfg.status_code == 200
+        assert cfg.json()["frontier_threshold"] == 0.6
+        assert cfg.json()["similarity_threshold"] == 0.85

@@ -3,12 +3,16 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, AsyncIterator
 
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from starlette.routing import Mount, Route
@@ -264,10 +268,46 @@ def create_app(
                 p.fail_next = 0
         return JSONResponse({"ok": True, "breakers": [b.model_dump() for b in gw.circuit_snapshots()]})
 
+    async def get_config(_: Request) -> JSONResponse:
+        return JSONResponse(
+            {
+                "frontier_threshold": gw.router.frontier_threshold,
+                "similarity_threshold": gw.cache.similarity_threshold,
+                "max_cache_entries": gw.cache.max_entries,
+                "fast_model": gw.fast_provider.model,
+                "frontier_model": gw.frontier_provider.model,
+            }
+        )
+
+    async def patch_config(request: Request) -> JSONResponse:
+        body = await request.json()
+        if "frontier_threshold" in body:
+            val = float(body["frontier_threshold"])
+            if not 0.05 <= val <= 0.95:
+                return JSONResponse({"error": "frontier_threshold must be between 0.05 and 0.95"}, status_code=400)
+            gw.router.frontier_threshold = round(val, 3)
+        if "similarity_threshold" in body:
+            val = float(body["similarity_threshold"])
+            if not 0.50 <= val <= 0.99:
+                return JSONResponse({"error": "similarity_threshold must be between 0.50 and 0.99"}, status_code=400)
+            gw.cache.similarity_threshold = round(val, 3)
+        return await get_config(request)
+
+    class GatewayHeadersMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next: Any) -> Any:
+            t0 = time.perf_counter()
+            req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            response.headers["X-LLMGate-Proxy-Ms"] = f"{(time.perf_counter() - t0) * 1000.0:.2f}"
+            return response
+
     routes: list[Route | Mount] = [
         Route("/", index),
         Route("/metrics", prometheus_metrics),
         Route("/api/health", health),
+        Route("/api/config", get_config, methods=["GET"]),
+        Route("/api/config", patch_config, methods=["PATCH"]),
         Route("/api/metrics", get_metrics),
         Route("/api/logs", get_logs),
         Route("/api/benchmark", get_benchmark),
@@ -280,4 +320,8 @@ def create_app(
     assets_dir = DIST_DIR / "assets"
     if assets_dir.exists():
         routes.append(Mount("/assets", app=StaticFiles(directory=str(assets_dir)), name="assets"))
-    return Starlette(routes=routes, lifespan=lifespan)
+    middleware = [
+        Middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]),
+        Middleware(GatewayHeadersMiddleware),
+    ]
+    return Starlette(routes=routes, lifespan=lifespan, middleware=middleware)

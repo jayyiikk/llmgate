@@ -1,90 +1,110 @@
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from "recharts";
 import type { BenchmarkSummary } from "../types";
+
+const colorFor = (strategy: string) =>
+  strategy.includes("LLMGate") ? "#165b43" : strategy.includes("Fast") ? "#2b4c7e" : "#c85a32";
 
 export function ParetoChart({ items }: { items: BenchmarkSummary[] }) {
   if (!items.length) {
-    return <div className="h-[225px] grid place-items-center text-sm text-[#6f6d65]">Loading benchmark…</div>;
+    return <div className="h-[240px] grid place-items-center text-sm text-[#6f6d65]">Loading benchmark…</div>;
   }
 
-  const maxCost = Math.max(...items.map((i) => i.cost_per_1k_usd), 2.0) * 1.14;
-  const w = 540;
-  const h = 225;
-  const padL = 46;
-  const padR = 26;
-  const padT = 22;
-  const padB = 36;
-
-  const mapX = (c: number) => padL + (c / maxCost) * (w - padL - padR);
-  const mapY = (q: number) => h - padB - ((q - 0.88) / 0.12) * (h - padT - padB);
-  const ticks = [0.9, 0.94, 0.98, 1.0];
+  const scatterData = items.map((b) => ({
+    name: b.strategy.includes("LLMGate") ? "LLMGate V2" : b.strategy,
+    cost: Number(b.cost_per_1k_usd.toFixed(2)),
+    quality: Number((b.avg_quality * 100).toFixed(1)),
+    savings: b.cost_reduction_pct,
+    p50: b.p50_latency_ms,
+    size: b.strategy.includes("LLMGate") ? 260 : 140,
+    color: colorFor(b.strategy),
+  }));
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[225px]" role="img" aria-label="Cost vs Quality Frontier">
-      {ticks.map((t) => {
-        const y = mapY(t);
-        return (
-          <g key={t}>
-            <line
-              x1={padL}
-              y1={y}
-              x2={w - padR}
-              y2={y}
-              stroke="rgba(22,22,20,0.09)"
-              strokeDasharray="3 4"
-            />
-            <text
-              x={padL - 10}
-              y={y + 4}
-              textAnchor="end"
-              fill="#6f6d65"
-              fontSize="10.5"
-              className="font-mono"
-            >
-              {(t * 100).toFixed(0)}%
-            </text>
-          </g>
-        );
-      })}
-      <line x1={padL} y1={h - padB} x2={w - padR} y2={h - padB} stroke="rgba(22,22,20,0.18)" />
-      <text x={(padL + w - padR) / 2} y={h - 8} textAnchor="middle" fill="#6f6d65" fontSize="11">
-        Cost per 1,000 requests (USD) — lower is better
-      </text>
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+      <div>
+        <div className="text-xs font-mono text-[#6f6d65] mb-3">COST ($/1K REQ) VS. QUALITY (%)</div>
+        <div className="h-[220px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <ScatterChart margin={{ top: 12, right: 20, bottom: 8, left: -12 }}>
+              <CartesianGrid strokeDasharray="3 4" stroke="rgba(20,20,18,0.09)" />
+              <XAxis
+                type="number"
+                dataKey="cost"
+                name="Cost"
+                unit="$"
+                domain={[0, 2.1]}
+                tick={{ fontSize: 11, fill: "#6f6d65" }}
+              />
+              <YAxis
+                type="number"
+                dataKey="quality"
+                name="Quality"
+                unit="%"
+                domain={[90, 100]}
+                tick={{ fontSize: 11, fill: "#6f6d65" }}
+              />
+              <ZAxis type="number" dataKey="size" range={[120, 280]} />
+              <Tooltip
+                cursor={{ strokeDasharray: "3 3" }}
+                contentStyle={{
+                  background: "#141412",
+                  border: "none",
+                  borderRadius: 10,
+                  color: "#f8f5ee",
+                  fontSize: 12,
+                  fontFamily: '"JetBrains Mono", monospace',
+                }}
+                formatter={(val: unknown, key: unknown) => [String(val), String(key)]}
+              />
+              <Scatter data={scatterData}>
+                {scatterData.map((entry) => (
+                  <Cell key={entry.name} fill={entry.color} />
+                ))}
+              </Scatter>
+            </ScatterChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
 
-      {items.map((b) => {
-        const x = mapX(b.cost_per_1k_usd);
-        const y = Math.max(padT, Math.min(h - padB, mapY(b.avg_quality)));
-        const isGate = b.strategy.includes("LLMGate");
-        const color = isGate ? "#1b6b4f" : b.strategy.includes("Fast") ? "#2b4c7e" : "#c86442";
-        const label = isGate ? "LLMGate V2" : b.strategy;
-        const anchor = x > w - 145 ? "end" : "start";
-        const dx = anchor === "end" ? -14 : 14;
-
-        return (
-          <g key={b.strategy}>
-            {isGate && <circle cx={x} cy={y} r={15} fill="rgba(27,107,79,0.12)" />}
-            <circle cx={x} cy={y} r={isGate ? 6.5 : 5.5} fill={color} />
-            <text
-              x={x + dx}
-              y={y - 2}
-              textAnchor={anchor}
-              fill="#161614"
-              fontSize="12"
-              fontWeight={isGate ? 700 : 600}
-            >
-              {label}
-            </text>
-            <text
-              x={x + dx}
-              y={y + 13}
-              textAnchor={anchor}
-              fill="#6f6d65"
-              fontSize="10.5"
-              className="font-mono"
-            >
-              ${b.cost_per_1k_usd.toFixed(2)}/1k · {(b.avg_quality * 100).toFixed(1)}%
-            </text>
-          </g>
-        );
-      })}
-    </svg>
+      <div>
+        <div className="text-xs font-mono text-[#6f6d65] mb-3">MEDIAN LATENCY (P50 MS)</div>
+        <div className="h-[220px] w-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={scatterData} layout="vertical" margin={{ top: 12, right: 24, bottom: 8, left: 10 }}>
+              <CartesianGrid strokeDasharray="3 4" stroke="rgba(20,20,18,0.09)" horizontal={false} />
+              <XAxis type="number" unit="ms" tick={{ fontSize: 11, fill: "#6f6d65" }} />
+              <YAxis type="category" dataKey="name" width={100} tick={{ fontSize: 11, fill: "#141412" }} />
+              <Tooltip
+                contentStyle={{
+                  background: "#141412",
+                  border: "none",
+                  borderRadius: 10,
+                  color: "#f8f5ee",
+                  fontSize: 12,
+                  fontFamily: '"JetBrains Mono", monospace',
+                }}
+              />
+              <Bar dataKey="p50" radius={[0, 8, 8, 0]} barSize={22}>
+                {scatterData.map((entry) => (
+                  <Cell key={entry.name} fill={entry.color} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
   );
 }
