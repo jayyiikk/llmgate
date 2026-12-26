@@ -47,6 +47,18 @@ Estimated using real prompt + reference-response token lengths, published API pr
 - **Quality-Gap Sensitivity:** Across narrow (`10pt`: Fast `0.87` vs Frontier `0.97`), baseline (`33pt`: `0.64` vs `0.97`), and wide (`45pt`: `0.52` vs `0.97`) assumed quality gaps, LLMGate retains **`98.1%`**, **`96.4%`**, and **`95.7%`** of Frontier quality (vs. `93.4%`, `81.1%`, and `75.0%` for Always-Fast).
 - **Linear vs. Non-Linear GBDT:** Sparse `TF-IDF + StructuralFeatures` (`0.9657` AUC, `90.65%` acc, `1.45 ms`) outperforms a dense `SVD(64) + HistGradientBoostingClassifier` (`0.9635` AUC, `89.05%` acc, `4.97 ms`) at 3.4× lower latency.
 
+#### Live Local Ollama Routing Evaluation (`qwen2.5:0.5b` vs. `llama3.2:1b`, `n = 40` Real Prompts)
+
+Measured live via `src/llmgate/benchmarks/live_ollama_eval.py` on `20` held-out `openai/gsm8k` math problems + `20` `databricks-dolly-15k` routine prompts (exact numeric answer matching against GSM8K ground truth):
+
+| Routing Strategy | Routed to Strong | GSM8K Exact Acc | p50 Latency | Wall Latency Saved | Generated Tokens |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Always-Fast (`qwen2.5:0.5b`) | `0.0%` | `15.0%` (`3/20`) | `444.6 ms` | — | `3,785` |
+| Always-Strong (`llama3.2:1b`) | `100.0%` | `40.0%` (`8/20`) | `637.9 ms` | `0.0%` | `3,786` |
+| **LLMGate ML Router** | **`52.5%`** | **`40.0%` (`8/20`)** | **`618.2 ms`** | **`-12.6%`** | **`3,504`** |
+
+*Result:* On live local LLM inference, `llmgate` offloaded **47.5%** of requests to the smaller `qwen2.5:0.5b` model while retaining **100% of `llama3.2:1b`'s exact GSM8K math accuracy** (`40.0%` vs `15.0%` Always-Fast).
+
 ### 3. Per-Category Diagnostics & Honest Error Analysis
 
 ![Per-Category Routing Accuracy and CPU Latency](docs/figures/03_category_accuracy_and_latency.png)
