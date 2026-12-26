@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Python dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,audit]"
       - name: Run unit, circuit-breaker, cache, and API tests
         run: pytest -v
       - name: Run 60-query Pareto benchmark

@@ -134,3 +134,31 @@ def test_openai_streaming_prometheus_and_control_plane_api(tmp_path: Path):
         assert cfg.status_code == 200
         assert cfg.json()["frontier_threshold"] == 0.6
         assert cfg.json()["similarity_threshold"] == 0.85
+
+
+def test_real_pareto_sweep_and_ece_math(tmp_path: Path):
+    import numpy as np
+    import pandas as pd
+
+    from llmgate.benchmarks.pareto_real import run_real_pareto_sweep
+    from llmgate.benchmarks.real_dataset import _compute_ece
+
+    y_true = np.array([0, 0, 0, 1, 1, 1], dtype=np.int32)
+    y_prob = np.array([0.05, 0.15, 0.25, 0.75, 0.85, 0.95], dtype=np.float64)
+    ece, bins = _compute_ece(y_true, y_prob, n_bins=5)
+    assert 0.0 <= ece <= 0.30
+    assert len(bins) >= 2
+
+    df = pd.DataFrame(
+        {
+            "prompt": [f"prompt {i}" for i in range(100)],
+            "reference_response": ["short answer" if i < 50 else "detailed multi-step reasoning " * 10 for i in range(100)],
+            "label": [0] * 50 + [1] * 50,
+            "prob": [0.15] * 45 + [0.65] * 5 + [0.35] * 5 + [0.88] * 45,
+        }
+    )
+    points = run_real_pareto_sweep(df, report_out=tmp_path / "pareto.json", n_queries=100, cache_repeat_rate=0.15)
+    by_label = {p.label: p for p in points}
+    assert by_label["Always-Frontier"].cost_reduction_pct == 0.0
+    assert by_label["LLMGate (tau=0.50)"].cost_reduction_pct > 25.0
+    assert by_label["LLMGate (tau=0.50)"].quality_retention_pct > by_label["Always-Fast"].quality_retention_pct

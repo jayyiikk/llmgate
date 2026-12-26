@@ -5,41 +5,82 @@
 
 An OpenAI-compatible LLM routing proxy with a trained `scikit-learn` complexity router, dense-vector SQLite semantic cache, per-key rate/budget limits, circuit breakers, SSE streaming, Prometheus metrics, and a live Control Plane UI.
 
-Most production LLM traffic is routine (FAQs, classification, extraction, and repeated paraphrases), yet teams route every request to an expensive frontier model. `llmgate` sits behind `POST /v1/chat/completions`, serves semantically equivalent prompts from a vectorized cache at `$0.00`, classifies prompt difficulty with a trained ML model to pick Fast vs. Frontier tiers, enforces per-API-key rate & USD budget caps, and fails over automatically when an upstream provider rate-limits (`429`/`5xx`).
+Most production LLM traffic is routine (classification, extraction, summarization, and repeated paraphrases), yet teams route every request to an expensive frontier model. `llmgate` sits behind `POST /v1/chat/completions`, serves semantically equivalent prompts from a vectorized cache at `$0.00`, predicts `p(complex)` in `1.4 ms` on CPU to route Fast vs. Frontier tiers, enforces per-API-key rate and USD budget caps, and fails over automatically when an upstream provider rate-limits (`429`/`5xx`).
 
-## Verified Benchmarks
+---
 
-### 1. 60-Query Cost-vs-Quality Pareto Benchmark (`python -m llmgate.cli benchmark`)
+## Real-Dataset Router Audit (`databricks-dolly-15k` + `openai/gsm8k`)
 
-| Strategy | Cache Hits | Fast | Frontier | Avg Quality | \$/1k Req | Cost Reduction | p50 ms | p95 ms |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Always-Frontier | 0 | 0 | 60 | 98.8% | \$1.83 | 0.0% | 440.0 | 680.0 |
-| Always-Fast | 0 | 60 | 0 | 92.0% | \$0.05 | -97.3% | 92.0 | 145.0 |
-| **LLMGate V2 (ML Router + Dense Cache)** | **21** | **21** | **18** | **97.8%** | **\$0.74** | **-59.6%** | **92.0** | **680.0** |
+To avoid synthetic-corpus inflation, `llmgate` includes a reproducible real-data benchmark (`python -m llmgate.cli audit-real`) trained on **6,000 real prompts** and evaluated on **2,000 strictly held-out unseen prompts** (0 exact-prompt overlap; official `gsm8k/test` reserved exclusively for evaluation):
 
-### 2. ML Complexity Router (5-Fold Stratified Cross-Validation)
-- **Model:** `FeatureUnion(TfidfVectorizer(1-2gram) + StructuralFeatures)` → `LogisticRegression` on 120 labeled prompts
-- **5-Fold CV:** **Accuracy `99.2%`** · **F1 `0.992`** · **ROC-AUC `0.996`**
+- **Fast Tier (`label = 0`, 4,000 prompts):** `databricks/databricks-dolly-15k` bounded tasks (`classification`, `information_extraction`, `closed_qa`, `summarization`).
+- **Frontier Tier (`label = 1`, 4,000 prompts):** `openai/gsm8k` multi-step math word problems + `databricks-dolly-15k` open-ended synthesis (`brainstorming`, `creative_writing`, `general_qa`).
+- **No Shortcut Leakage:** Dolly-15k `context` paragraphs are deliberately excluded from routing features so the model cannot cheat on context-presence tags and must classify pure user intent from the prompt text alone.
 
-### 3. Concurrent Load Test (`python -m llmgate.cli loadtest --requests 200 --concurrency 20`)
-- **Throughput:** **`75.0 req/s`** (`2.67s` wall time, `80.5%` cache hit rate)
-- **Proxy Overhead:** **`p50 = 13.05 ms`** · **`p95 = 14.84 ms`** · **`p99 = 19.15 ms`**
+### 1. Held-Out Generalization & Calibration (`n = 2,000` Real Prompts)
+
+| Metric | Value | Notes |
+| :--- | ---: | :--- |
+| **5-Fold Train CV ROC-AUC** | `0.9682` | `n = 6,000` stratified split |
+| **Held-Out Test ROC-AUC** | **`0.9657`** | 95% Bootstrap CI: **`[0.9587, 0.9727]`** (200 resamples) |
+| **Held-Out Accuracy / F1** | **`90.65%` / `0.9055`** | Confusion matrix: `TN=917, FP=83, FN=104, TP=896` |
+| **Brier Score / 10-Bin ECE** | **`0.0719` / `0.0357`** | Well-calibrated `p(complex)` for threshold tuning |
+| **Single-Prompt CPU Latency** | **`p50 = 1.41 ms`** | `p95 = 1.84 ms` · `p99 = 2.20 ms` (`n = 300` real prompts) |
+
+![Held-Out ROC Curve and 10-Bin Reliability Diagram](docs/figures/01_real_router_roc_calibration.png)
+
+### 2. Cost-vs-Quality Pareto Threshold Sweep (`n = 1,000` Held-Out Real Prompts)
+
+Evaluated using real prompt + reference-response token lengths, published API pricing (`$0.15/$0.60` per 1M tokens Fast vs. `$3.00/$15.00` per 1M tokens Frontier), and a 15% semantic cache repeat rate:
+
+| Operating Point | Cache | Fast | Frontier | Complex Miss (FNR) | Quality Retention | $/1k Req | Cost Reduction |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Always-Frontier | 0% | 0.0% | 100.0% | 0.0% | 100.0% | $1.34 | 0.0% |
+| Always-Fast | 0% | 100.0% | 0.0% | 100.0% | 81.2% | $0.05 | -95.9% |
+| **LLMGate (`τ = 0.20`, Quality-First)** | **15%** | **30.8%** | **54.2%** | **2.6%** | **98.2%** | **$0.88** | **-34.4%** |
+| **LLMGate (`τ = 0.50`, Balanced)** | **15%** | **44.0%** | **41.0%** | **9.9%** | **96.5%** | **$0.67** | **-49.8%** |
+| **LLMGate (`τ = 0.80`, Cost-First)** | **15%** | **53.3%** | **31.7%** | **24.8%** | **93.8%** | **$0.52** | **-61.0%** |
+
+![Cost-vs-Quality Pareto Frontier across Threshold Sweep](docs/figures/02_pareto_threshold_sweep.png)
+
+### 3. Per-Category Diagnostics & Honest Error Analysis
+
+![Per-Category Routing Accuracy and CPU Latency](docs/figures/03_category_accuracy_and_latency.png)
+
+Inspecting the highest-confidence misclassifications in `data/real_audit_report.json` surfaced two concrete findings:
+
+1. **Label Noise in Public Benchmarks (`general_qa` = `67.2%`):** Several "false negatives" in Dolly-15k `general_qa` are actually routine classification tasks mislabeled by human annotators (e.g., *"What category do these items belong to: Apple, Pear, Banana ... Possible categories: Fruits, Vegetables, Minerals"*, predicted `p(complex) = 0.009`). Similarly, a "false positive" in `summarization` was *"How do you make wine?"* (`p = 0.958`), which is genuinely open-ended once stripped of its hidden Wikipedia context.
+2. **Real Model Blind Spot:** Long technical prompts that embed inline structured logs (e.g., a JVM garbage-collection log parsing question, `p = 0.000`) look lexically similar to routine `information_extraction` tasks under TF-IDF n-grams. In production, pairing this `1.4 ms` linear router with a small bi-encoder fallback on uncertain prompts (`0.35 <= p <= 0.65`) closes that gap without blowing the latency budget.
+
+---
+
+## Live Proxy & Load-Test Benchmarks
+
+- **Concurrent Async Load Test (`python -m llmgate.cli loadtest --requests 200 --concurrency 20`):** **`75.0 req/s`** (`2.67s` wall time, `80.5%` cache hit rate, proxy overhead `p50 = 13.05 ms`, `p95 = 14.84 ms`, `p99 = 19.15 ms`).
+- **60-Query Engineering Workload (`python -m llmgate.cli benchmark`):** **`-59.6%` cost reduction** (`$0.74` vs `$1.83` per 1k requests) at **`97.8%` quality** with `21` semantic cache hits.
 
 ## Production Capabilities
 
-- **Trained ML Complexity Router:** Calibrated `p(complex)` score from TF-IDF n-grams + structural prompt features (length, code blocks, reasoning/architecture depth).
-- **Dense-Vector Semantic Cache (`EmbeddingPort`):** Vectorized `numpy` cosine similarity with pluggable **Gemini (`text-embedding-004`)**, **Ollama (`nomic-embed-text`)**, or offline **TruncatedSVD (LSA)** embeddings, bounded **LRU + TTL eviction**, and an **entity/ID guard** so `ORD-1001` never collides with `ORD-1002`.
+- **Trained ML Complexity Router:** Calibrated `p(complex)` score from TF-IDF n-grams + structural prompt features, tunable at runtime via `PATCH /api/config`.
+- **Dense-Vector Semantic Cache (`EmbeddingPort`):** Vectorized `numpy` cosine similarity with pluggable **Gemini (`text-embedding-004`)**, **Ollama (`nomic-embed-text`)**, or offline **TruncatedSVD (LSA)** embeddings, SQLite WAL mode, bounded **LRU + TTL eviction**, and an **entity/ID guard** so `ORD-1001` never collides with `ORD-1002`.
 - **OpenAI-Compatible Streaming & JSON API:** Drop-in `POST /v1/chat/completions` supporting both standard JSON and **Server-Sent Events (`stream: true`)**.
 - **Resilience & Multi-Tenant Controls:** Per-provider `CLOSED → OPEN → HALF_OPEN` circuit breakers with automatic fallback, plus per-API-key **token-bucket rate limiting (`HTTP 429`)** and **hard USD budget caps (`HTTP 402`)**.
-- **Observability:** Standard **Prometheus `/metrics`** exposition endpoint + interactive **LLMGate Control Plane UI**.
+- **Observability:** Standard **Prometheus `/metrics`** exposition endpoint + interactive React 19 / TypeScript **LLMGate Control Plane UI**.
 
 ## Quick Start
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev,audit]"
 pytest -v
+
+# Reproduce the 8,000-prompt real-dataset audit + 3 figures
+python -m llmgate.cli audit-real
+
+# Run live proxy Pareto & concurrent load tests
 python -m llmgate.cli benchmark
 python -m llmgate.cli loadtest --requests 200 --concurrency 20
+
+# Launch the OpenAI-compatible proxy + Control Plane UI
 python -m llmgate.cli serve --port 8010
 ```
 

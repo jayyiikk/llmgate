@@ -6,7 +6,10 @@ import sys
 from pathlib import Path
 
 from llmgate.benchmarks.loadtest import run_load_test
+from llmgate.benchmarks.pareto_real import run_real_pareto_sweep
+from llmgate.benchmarks.real_dataset import train_and_audit_real_router
 from llmgate.benchmarks.workload import run_pareto_benchmark
+from llmgate.viz.charts import generate_all_charts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,6 +33,13 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("--concurrency", type=int, default=20)
     load.add_argument("--db", type=Path, default=Path("data/loadtest.db"))
 
+    real = sub.add_parser("audit-real", help="Train & audit ML router on 8,000 real Dolly-15k + GSM8K prompts")
+    real.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
+    real.add_argument("--model-out", type=Path, default=Path("data/router_real.joblib"))
+    real.add_argument("--report-out", type=Path, default=Path("data/real_audit_report.json"))
+    real.add_argument("--pareto-out", type=Path, default=Path("data/real_pareto_sweep.json"))
+    real.add_argument("--fig-dir", type=Path, default=Path("docs/figures"))
+
     args = parser.parse_args(argv)
 
     if args.command == "benchmark":
@@ -52,6 +62,35 @@ def main(argv: list[str] | None = None) -> int:
             f"cache_hit={res['cache_hit_rate']:.1%} | "
             f"proxy_p50={res['proxy_p50_ms']}ms | proxy_p95={res['proxy_p95_ms']}ms | proxy_p99={res['proxy_p99_ms']}ms"
         )
+        return 0
+
+    if args.command == "audit-real":
+        _, audit, test_eval = train_and_audit_real_router(
+            raw_dir=args.raw_dir,
+            model_out=args.model_out,
+            report_out=args.report_out,
+        )
+        pareto = run_real_pareto_sweep(test_eval=test_eval, report_out=args.pareto_out)
+        figs = generate_all_charts(audit=audit, pareto=pareto, fig_dir=args.fig_dir)
+        print(
+            f"Real-Dataset Router Audit (train={audit.train_size}, test={audit.test_size}): "
+            f"5-fold CV AUC={audit.cv_roc_auc:.4f} | Test AUC={audit.test_roc_auc:.4f} "
+            f"[{audit.test_roc_auc_ci_low:.4f}, {audit.test_roc_auc_ci_high:.4f}] | "
+            f"Acc={audit.test_accuracy:.1%} | F1={audit.test_f1:.4f} | "
+            f"Brier={audit.test_brier:.4f} | ECE={audit.test_ece:.4f}"
+        )
+        print(
+            f"Router Latency: p50={audit.latency_ms['p50']}ms | "
+            f"p95={audit.latency_ms['p95']}ms | p99={audit.latency_ms['p99']}ms"
+        )
+        print("\n| Operating Point | Cache | Fast | Frontier | Complex Miss (FNR) | Quality Retention | $/1k Req | Cost Reduction |")
+        print("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for p in pareto:
+            print(
+                f"| {p.label} | {p.cache_hit_rate:.0%} | {p.fast_rate:.1%} | {p.frontier_rate:.1%} | "
+                f"{p.complex_miss_rate:.1%} | {p.quality_retention_pct:.1f}% | ${p.cost_per_1k_usd:.2f} | -{p.cost_reduction_pct:.1f}% |"
+            )
+        print("\nGenerated charts:", ", ".join(str(f) for f in figs))
         return 0
 
     if args.command == "serve":
