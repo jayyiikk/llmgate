@@ -43,6 +43,10 @@ Estimated using real prompt + reference-response token lengths, published API pr
 
 ![Cost-vs-Quality Pareto Frontier across Threshold Sweep](docs/figures/02_pareto_threshold_sweep.png)
 
+**Quality-Gap Sensitivity Analysis (`τ = 0.50`, `-49.8%` estimated cost) & Model Comparison (`src/llmgate/benchmarks/sensitivity.py`):**
+- **Quality-Gap Sensitivity:** Across narrow (`10pt`: Fast `0.87` vs Frontier `0.97`), baseline (`33pt`: `0.64` vs `0.97`), and wide (`45pt`: `0.52` vs `0.97`) assumed quality gaps, LLMGate retains **`98.1%`**, **`96.4%`**, and **`95.7%`** of Frontier quality (vs. `93.4%`, `81.1%`, and `75.0%` for Always-Fast).
+- **Linear vs. Non-Linear GBDT:** Sparse `TF-IDF + StructuralFeatures` (`0.9657` AUC, `90.65%` acc, `1.45 ms`) outperforms a dense `SVD(64) + HistGradientBoostingClassifier` (`0.9635` AUC, `89.05%` acc, `4.97 ms`) at 3.4× lower latency.
+
 ### 3. Per-Category Diagnostics & Honest Error Analysis
 
 ![Per-Category Routing Accuracy and CPU Latency](docs/figures/03_category_accuracy_and_latency.png)
