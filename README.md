@@ -5,7 +5,7 @@
 
 An OpenAI-compatible LLM routing proxy with a trained `scikit-learn` complexity router, dense-vector SQLite semantic cache, per-key rate/budget limits, circuit breakers, SSE streaming, Prometheus metrics, and a live Control Plane UI.
 
-Most production LLM traffic is routine (classification, extraction, summarization, and repeated paraphrases), yet teams route every request to an expensive frontier model. `llmgate` sits behind `POST /v1/chat/completions`, serves semantically equivalent prompts from a vectorized cache at `$0.00`, predicts `p(complex)` in `1.4 ms` on CPU to route Fast vs. Frontier tiers, enforces per-API-key rate and USD budget caps, and fails over automatically when an upstream provider rate-limits (`429`/`5xx`).
+Many LLM workloads are routine (classification, extraction, summarization, and repeated paraphrases), yet teams often route every request to an expensive frontier model. `llmgate` sits behind `POST /v1/chat/completions`, serves semantically equivalent prompts from a vectorized cache at `$0.00`, predicts `p(complex)` in `1.4 ms` on CPU to route Fast vs. Frontier tiers, enforces per-API-key rate and USD budget caps, and fails over automatically when an upstream provider rate-limits (`429`/`5xx`).
 
 ---
 
@@ -29,9 +29,9 @@ To avoid synthetic-corpus inflation, `llmgate` includes a reproducible real-data
 
 ![Held-Out ROC Curve and 10-Bin Reliability Diagram](docs/figures/01_real_router_roc_calibration.png)
 
-### 2. Cost-vs-Quality Pareto Threshold Sweep (`n = 1,000` Held-Out Real Prompts)
+### 2. Estimated Cost-vs-Quality Pareto Sweep (`n = 1,000` Held-Out Real Prompts)
 
-Evaluated using real prompt + reference-response token lengths, published API pricing (`$0.15/$0.60` per 1M tokens Fast vs. `$3.00/$15.00` per 1M tokens Frontier), and a 15% semantic cache repeat rate:
+Estimated using real prompt + reference-response token lengths, published API pricing (`$0.15/$0.60` per 1M tokens Fast vs. `$3.00/$15.00` per 1M tokens Frontier), a simulated 15% semantic cache repeat rate, and **assumed per-tier quality scores (not live LLM API evaluations)**:
 
 | Operating Point | Cache | Fast | Frontier | Complex Miss (FNR) | Quality Retention | $/1k Req | Cost Reduction |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -56,18 +56,18 @@ Inspecting the highest-confidence misclassifications in `data/real_audit_report.
 
 ## Live Proxy & Load-Test Benchmarks
 
-### V4 Production Scaling: 2-Stage Cascade Ablation, Redis State, Kubernetes HPA & Grafana
+### V4 Scaling: 2-Stage Cascade Ablation, Redis State, Kubernetes HPA & Grafana
 
-- **2-Stage Cascading Router Ablation (`python -m llmgate.cli audit-cascade`):** Escalating the uncertain `0.30 <= p <= 0.70` band (`303 / 2,000` prompts = `15.2%`) from the `1.40 ms` Stage-1 linear router to a heavier multi-view word+char-ngram Calibrated `LinearSVC` yields **`0.9657 → 0.9657` ROC-AUC** (`p95` latency `1.84 ms → 5.44 ms`). **Engineering conclusion:** classical n-gram stacking hits the Dolly-15k label-noise ceiling, so `llmgate` keeps the `1.4 ms` linear Stage-1 as default while exposing the `CascadingRouter` hook for GPU/ONNX transformer escalations.
-- **Distributed Multi-Replica State (`src/llmgate/resilience/redis_store.py`):** `RedisStateStore` shares tenant spend & rate-limit state across replicas with automatic graceful fallback to `InMemoryStateStore` when `REDIS_URL` is unreachable.
-- **Kubernetes & Grafana Ready:** Production manifests in [deploy/k8s/deployment.yaml](deploy/k8s/deployment.yaml), [deploy/k8s/hpa.yaml](deploy/k8s/hpa.yaml) (`2 → 12` replicas at `65%` CPU), and import-ready [deploy/grafana/llmgate-dashboard.json](deploy/grafana/llmgate-dashboard.json).
+- **2-Stage Cascading Router Ablation (`python -m llmgate.cli audit-cascade`):** Escalating the uncertain `0.30 <= p <= 0.70` band (`303 / 2,000` prompts = `15.2%`) from the `1.40 ms` Stage-1 linear router to a heavier multi-view word+char-ngram Calibrated `LinearSVC` yields **`0.9657 → 0.9657` ROC-AUC** (`p95` latency `1.84 ms → 5.44 ms`). **Takeaway:** classical n-gram stacking hits the Dolly-15k label-noise ceiling, so `llmgate` keeps the `1.4 ms` linear Stage-1 as default while exposing the `CascadingRouter` hook for GPU/ONNX transformer escalations.
+- **Distributed Multi-Replica State (`src/llmgate/resilience/redis_store.py`):** `RedisStateStore` shares tenant spend & rate-limit state across replicas, with unit-tested automatic fallback to `InMemoryStateStore` when `REDIS_URL` is unreachable.
+- **Kubernetes & Grafana Templates:** Deployment manifests in [deploy/k8s/deployment.yaml](deploy/k8s/deployment.yaml), [deploy/k8s/hpa.yaml](deploy/k8s/hpa.yaml) (`2 → 12` replicas at `65%` CPU), and import-ready [deploy/grafana/llmgate-dashboard.json](deploy/grafana/llmgate-dashboard.json).
 
 ![2-Stage Cascading Router Ablation and Latency Budget](docs/figures/04_cascading_router_eval.png)
 
-- **Concurrent Async Load Test (`python -m llmgate.cli loadtest --requests 200 --concurrency 20`):** **`75.0 req/s`** (`2.67s` wall time, `80.5%` cache hit rate, proxy overhead `p50 = 13.05 ms`, `p95 = 14.84 ms`, `p99 = 19.15 ms`).
+- **Mock-Provider Async Load Test (`python -m llmgate.cli loadtest --requests 200 --concurrency 20`):** **`75.0 req/s`** (`2.67s` wall time, `80.5%` cache hit rate, proxy overhead `p50 = 13.05 ms`, `p95 = 14.84 ms`, `p99 = 19.15 ms` against the local mock provider).
 - **60-Query Engineering Workload (`python -m llmgate.cli benchmark`):** **`-59.6%` cost reduction** (`$0.74` vs `$1.83` per 1k requests) at **`97.8%` quality** with `21` semantic cache hits.
 
-## Production Capabilities
+## Core Capabilities
 
 - **Trained ML Complexity Router:** Calibrated `p(complex)` score from TF-IDF n-grams + structural prompt features, tunable at runtime via `PATCH /api/config`.
 - **Dense-Vector Semantic Cache (`EmbeddingPort`):** Vectorized `numpy` cosine similarity with pluggable **Gemini (`text-embedding-004`)**, **Ollama (`nomic-embed-text`)**, or offline **TruncatedSVD (LSA)** embeddings, SQLite WAL mode, bounded **LRU + TTL eviction**, and an **entity/ID guard** so `ORD-1001` never collides with `ORD-1002`.
