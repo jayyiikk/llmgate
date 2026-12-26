@@ -9,6 +9,7 @@ from llmgate.benchmarks.loadtest import run_load_test
 from llmgate.benchmarks.pareto_real import run_real_pareto_sweep
 from llmgate.benchmarks.real_dataset import train_and_audit_real_router
 from llmgate.benchmarks.workload import run_pareto_benchmark
+from llmgate.routing.cascade import evaluate_cascading_router
 from llmgate.viz.charts import generate_all_charts
 
 
@@ -39,6 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     real.add_argument("--report-out", type=Path, default=Path("data/real_audit_report.json"))
     real.add_argument("--pareto-out", type=Path, default=Path("data/real_pareto_sweep.json"))
     real.add_argument("--fig-dir", type=Path, default=Path("docs/figures"))
+
+    cas = sub.add_parser("audit-cascade", help="Evaluate 2-stage Cascading Router (Linear -> SVD+MLP) on 2,000 real prompts")
+    cas.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
+    cas.add_argument("--report-out", type=Path, default=Path("data/cascade_report.json"))
+    cas.add_argument("--fig-out", type=Path, default=Path("docs/figures/04_cascading_router_eval.png"))
 
     args = parser.parse_args(argv)
 
@@ -91,6 +97,21 @@ def main(argv: list[str] | None = None) -> int:
                 f"{p.complex_miss_rate:.1%} | {p.quality_retention_pct:.1f}% | ${p.cost_per_1k_usd:.2f} | -{p.cost_reduction_pct:.1f}% |"
             )
         print("\nGenerated charts:", ", ".join(str(f) for f in figs))
+        return 0
+
+    if args.command == "audit-cascade":
+        rep = evaluate_cascading_router(
+            raw_dir=args.raw_dir,
+            report_out=args.report_out,
+            fig_out=args.fig_out,
+        )
+        print(
+            f"2-Stage Cascade Eval (n={rep.test_size}, escalated={rep.escalated_count} / {rep.escalation_rate:.1%}): "
+            f"Stage-1 AUC={rep.stage1_auc:.4f} -> Cascade AUC={rep.cascade_auc:.4f} | "
+            f"Acc: {rep.stage1_acc:.1%} -> {rep.cascade_acc:.1%} | "
+            f"Uncertain-Band Acc: {rep.uncertain_zone_stage1_acc:.1%} -> {rep.uncertain_zone_cascade_acc:.1%} | "
+            f"Latency p50={rep.cascade_p50_ms}ms, p95={rep.cascade_p95_ms}ms"
+        )
         return 0
 
     if args.command == "serve":

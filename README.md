@@ -56,6 +56,14 @@ Inspecting the highest-confidence misclassifications in `data/real_audit_report.
 
 ## Live Proxy & Load-Test Benchmarks
 
+### V4 Production Scaling: 2-Stage Cascade Ablation, Redis State, Kubernetes HPA & Grafana
+
+- **2-Stage Cascading Router Ablation (`python -m llmgate.cli audit-cascade`):** Escalating the uncertain `0.30 <= p <= 0.70` band (`303 / 2,000` prompts = `15.2%`) from the `1.40 ms` Stage-1 linear router to a heavier multi-view word+char-ngram Calibrated `LinearSVC` yields **`0.9657 → 0.9657` ROC-AUC** (`p95` latency `1.84 ms → 5.44 ms`). **Engineering conclusion:** classical n-gram stacking hits the Dolly-15k label-noise ceiling, so `llmgate` keeps the `1.4 ms` linear Stage-1 as default while exposing the `CascadingRouter` hook for GPU/ONNX transformer escalations.
+- **Distributed Multi-Replica State (`src/llmgate/resilience/redis_store.py`):** `RedisStateStore` shares tenant spend & rate-limit state across replicas with automatic graceful fallback to `InMemoryStateStore` when `REDIS_URL` is unreachable.
+- **Kubernetes & Grafana Ready:** Production manifests in [deploy/k8s/deployment.yaml](deploy/k8s/deployment.yaml), [deploy/k8s/hpa.yaml](deploy/k8s/hpa.yaml) (`2 → 12` replicas at `65%` CPU), and import-ready [deploy/grafana/llmgate-dashboard.json](deploy/grafana/llmgate-dashboard.json).
+
+![2-Stage Cascading Router Ablation and Latency Budget](docs/figures/04_cascading_router_eval.png)
+
 - **Concurrent Async Load Test (`python -m llmgate.cli loadtest --requests 200 --concurrency 20`):** **`75.0 req/s`** (`2.67s` wall time, `80.5%` cache hit rate, proxy overhead `p50 = 13.05 ms`, `p95 = 14.84 ms`, `p99 = 19.15 ms`).
 - **60-Query Engineering Workload (`python -m llmgate.cli benchmark`):** **`-59.6%` cost reduction** (`$0.74` vs `$1.83` per 1k requests) at **`97.8%` quality** with `21` semantic cache hits.
 

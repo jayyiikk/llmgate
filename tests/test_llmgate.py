@@ -162,3 +162,14 @@ def test_real_pareto_sweep_and_ece_math(tmp_path: Path):
     assert by_label["Always-Frontier"].cost_reduction_pct == 0.0
     assert by_label["LLMGate (tau=0.50)"].cost_reduction_pct > 25.0
     assert by_label["LLMGate (tau=0.50)"].quality_retention_pct > by_label["Always-Fast"].quality_retention_pct
+
+
+def test_redis_state_store_graceful_fallback():
+    from llmgate.resilience.redis_store import RedisStateStore
+
+    store = RedisStateStore(redis_url="redis://127.0.0.1:19998/0")
+    assert store.backend_name() == "in_memory_fallback"
+    store.set_json("tenant:a", {"budget": 5.0}, ttl_s=60)
+    assert store.get_json("tenant:a") == {"budget": 5.0}
+    assert store.incr_float("spend:a", 0.25) == pytest.approx(0.25)
+    assert store.incr_float("spend:a", 0.50) == pytest.approx(0.75)
